@@ -3553,71 +3553,12 @@ bool Platform::is_running() const
 static u8* const cartridge_ram = (u8*)0x0E000000;
 
 
-static bool
-flash_byteverify(void* in_dst, const void* in_src, unsigned int length)
-{
-    unsigned char* src = (unsigned char*)in_src;
-    unsigned char* dst = (unsigned char*)in_dst;
-
-    for (; length > 0; length--) {
-
-        if (*dst++ != *src++)
-            return false;
-    }
-    return true;
-}
-
-
-static void
-flash_bytecpy(void* in_dst, const void* in_src, unsigned int length, bool write)
-{
-    unsigned char* src = (unsigned char*)in_src;
-    unsigned char* dst = (unsigned char*)in_dst;
-
-    for (; length > 0; length--) {
-        if (write) {
-            *(volatile u8*)0x0E005555 = 0xAA;
-            *(volatile u8*)0x0E002AAA = 0x55;
-            *(volatile u8*)0x0E005555 = 0xA0;
-        }
-        *dst++ = *src++;
-    }
-}
-
-
 int save_capacity = 32000;
 
 
 int Platform::save_capacity()
 {
     return ::save_capacity;
-}
-
-
-static void set_flash_bank(u32 bankID)
-{
-    if (bankID < 2) {
-        *(volatile u8*)0x0E005555 = 0xAA;
-        *(volatile u8*)0x0E002AAA = 0x55;
-        *(volatile u8*)0x0E005555 = 0xB0;
-        *(volatile u8*)0x0E000000 = bankID;
-    }
-}
-
-
-
-COLD static bool flash_save(const void* data, u32 flash_offset, u32 length)
-{
-    if ((u32)flash_offset >= 0x10000) {
-        set_flash_bank(1);
-    } else {
-        set_flash_bank(0);
-    }
-
-    flash_bytecpy((void*)(cartridge_ram + flash_offset), data, length, true);
-
-    return flash_byteverify(
-        (void*)(cartridge_ram + flash_offset), data, length);
 }
 
 
@@ -3667,6 +3608,141 @@ enum FlashDevice {
 
 
 
+// Polling limits, in loop iterations. Each iteration does an 8-waitstate read
+// of the save chip, so one iteration takes roughly a microsecond. Datasheet
+// byte program times are tens of microseconds, and chip erase times are well
+// under a few seconds. The limits are deliberately generous: they only exist
+// so that misbehaving hardware cannot hang the game forever.
+static constexpr u32 flash_program_timeout = 20000;
+static constexpr u32 flash_erase_timeout = 20000000;
+static constexpr int flash_program_attempts = 3;
+
+
+// Set by flash_capacity() for 128kb chips, which support the bank switch
+// command. Sending the bank switch command to a 64kb chip is undefined.
+static bool flash_has_banks = false;
+
+
+
+static void flash_reset()
+{
+    // Return the chip to read mode after an operation failed or timed out.
+    FLASH_CMD(FLASH_CMD_LEAVE_ID_MODE);
+}
+
+
+
+static void flash_select_bank(u32 flash_offset)
+{
+    if (not flash_has_banks) {
+        return;
+    }
+
+    const u16 ime = REG_IME;
+    REG_IME = 0;
+
+    FLASH_CMD(FLASH_CMD_SWITCH_BANK);
+    flash_mem[0] = flash_offset >= 0x10000 ? 1 : 0;
+
+    REG_IME = ime;
+}
+
+
+
+static bool flash_program_byte(volatile u8* addr, u8 val)
+{
+    for (int attempt = 0; attempt < flash_program_attempts; ++attempt) {
+        if (*addr == val) {
+            // Either already written, or erased (0xff) and we're writing 0xff.
+            // Programming would be a no-op, so skip it.
+            return true;
+        }
+
+        const u16 ime = REG_IME;
+        REG_IME = 0;
+
+        FLASH_CMD(FLASH_CMD_WRITE);
+        *addr = val;
+
+        // Data polling: while the chip is busy programming, reads return
+        // status bits rather than the stored value. The chip ignores further
+        // commands until the program operation completes, so we must wait for
+        // the byte to read back as the value that we wrote before moving on.
+        bool done = false;
+        for (u32 t = 0; t < flash_program_timeout; ++t) {
+            if (*addr == val) {
+                done = true;
+                break;
+            }
+        }
+
+        if (not done) {
+            flash_reset();
+        }
+
+        REG_IME = ime;
+
+        if (done) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+
+COLD static bool flash_save(const void* data, u32 flash_offset, u32 length)
+{
+    flash_select_bank(flash_offset);
+
+    const u8* src = (const u8*)data;
+    volatile u8* dst = flash_mem + (flash_offset & 0xffff);
+
+    bool success = true;
+
+    for (u32 i = 0; i < length; ++i) {
+        if (not flash_program_byte(dst + i, src[i])) {
+            success = false;
+        }
+    }
+
+    if (not success) {
+        info(format("flash write failed! offset %, length %",
+                    flash_offset,
+                    length));
+    }
+
+    return success;
+}
+
+
+
+static bool flash_erase_chip()
+{
+    const u16 ime = REG_IME;
+    REG_IME = 0;
+
+    FLASH_CMD(FLASH_CMD_ERASE);
+    FLASH_CMD(FLASH_CMD_ERASE_CHIP);
+
+    REG_IME = ime;
+
+    // During an erase, bit 7 reads as zero. Once complete, every byte in the
+    // chip reads as 0xff.
+    for (u32 t = 0; t < flash_erase_timeout; ++t) {
+        if (flash_mem[0] == 0xff) {
+            return true;
+        }
+    }
+
+    flash_reset();
+
+    return false;
+}
+
+
+
 static u32 flash_capacity()
 {
     REG_WAITCNT |= WS_SRAM_8;
@@ -3675,8 +3751,8 @@ static u32 flash_capacity()
 
     busy_wait(20000);
 
-    auto device = *(&flash_mem[1]);
-    auto manufacturer = *(&flash_mem[0]);
+    u8 device = flash_mem[1];
+    u8 manufacturer = flash_mem[0];
 
     FLASH_CMD(FLASH_CMD_LEAVE_ID_MODE);
 
@@ -3686,15 +3762,31 @@ static u32 flash_capacity()
         flash_mem[0x5555] = FLASH_CMD_LEAVE_ID_MODE << 4;
     }
 
+    info(format("flash chip id: manufacturer %, device %",
+                (int)manufacturer,
+                (int)device));
+
+    if (manufacturer == FLASH_MFR_ATMEL) {
+        // Atmel chips program in 128 byte sectors rather than individual
+        // bytes, which the flash driver does not implement.
+        info("warning: Atmel flash chips are unsupported, "
+             "saving will likely fail!");
+    }
+
     if ((manufacturer == FLASH_MFR_MACRONIX and device == FLASH_DEV_MX29L010) or
         (manufacturer == FLASH_MFR_SANYO and
          device == FLASH_DEV_LE26FV10N1TS)) {
 
-        info("detected 128kb flash chip. Bank switching unimplemented, using "
-             "64kb.");
+        flash_has_banks = true;
+
+        info("detected 128kb flash chip. Using only the first 64kb bank.");
+    } else {
+        info("detected 64kb flash chip");
     }
 
-    info("detected 64kb flash chip");
+    // NOTE: if you ever raise this above 64kb for 128kb chips, writes must not
+    // span the bank boundary, as flash_save() and flash_load() select the bank
+    // once, based on the starting offset.
     return 64000;
 }
 
@@ -3702,14 +3794,14 @@ static u32 flash_capacity()
 
 static void flash_load(void* dest, u32 flash_offset, u32 length)
 {
-    if (flash_offset >= 0x10000) {
-        set_flash_bank(1);
-    } else {
-        set_flash_bank(0);
-    }
+    flash_select_bank(flash_offset);
 
-    flash_bytecpy(
-        dest, (const void*)(cartridge_ram + flash_offset), length, false);
+    u8* out = (u8*)dest;
+    volatile u8* src = flash_mem + (flash_offset & 0xffff);
+
+    for (u32 i = 0; i < length; ++i) {
+        out[i] = src[i];
+    }
 }
 
 
@@ -3818,14 +3910,11 @@ void Platform::erase_save_sector()
             save_mem[i] = 0xff;
         }
     } else {
-        FLASH_CMD(FLASH_CMD_ERASE);
-        FLASH_CMD(FLASH_CMD_ERASE_CHIP);
-
         info("begin flash erase!");
 
-        // Wait for erase to complete.
-        while (*((volatile u8*)0x0E000000) not_eq 0xff)
-            ;
+        if (not flash_erase_chip()) {
+            info("flash erase timed out!");
+        }
     }
 
     if (bootleg_flash_type) {
