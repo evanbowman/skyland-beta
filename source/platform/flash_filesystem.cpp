@@ -20,6 +20,7 @@
 //
 // NOTE: to compile the unit tests:
 // g++ -std=c++17 flash_filesystem.cpp ../string.cpp ../../external/heatshrink/heatshrink_encoder.c ../../external/heatshrink/heatshrink_decoder.c -I ../ -I ../../external -g3 -D__FAKE_VECTOR__ -D__TEST__ -o fs_regression
+// Run it from this directory, the tests read Skyland.regr_input.
 
 
 
@@ -91,8 +92,28 @@ public:
     }
 
 
+    static inline int write_count_ = 0;
+
+    // Thrown once writes_until_power_loss_ writes have gone through.
+    struct PowerLoss
+    {
+    };
+
+    static inline int writes_until_power_loss_ = -1;
+    static inline int bad_writes_ = 0;
+
+
     bool write_save_data(const void* data, u32 data_length, u32 offset)
     {
+        ++write_count_;
+
+        if (writes_until_power_loss_ == 0) {
+            writes_until_power_loss_ = -1;
+            throw PowerLoss{};
+        } else if (writes_until_power_loss_ > 0) {
+            --writes_until_power_loss_;
+        }
+
         if (offset % 2 not_eq 0 or data_length % 2 not_eq 0) {
             std::cout << "write size " << data_length << std::endl;
             std::cout << "bad flash write alignment" << std::endl;
@@ -102,6 +123,7 @@ public:
             if (data_[offset + i] not_eq 0xff) {
                 std::cout << "bad flash write to previously-written mem"
                           << std::endl;
+                ++bad_writes_;
             }
             data_[offset + i] = ((u8*)data)[i];
         }
@@ -121,6 +143,18 @@ public:
     int save_capacity()
     {
         return data_.size();
+    }
+
+
+    u32 strlen(const char* str) const
+    {
+        return ::strlen(str);
+    }
+
+
+    void memset_words(void* dest, u8 byte, u32 word_count)
+    {
+        memset(dest, byte, word_count * sizeof(void*));
     }
 
 
@@ -150,7 +184,20 @@ inline void error(const char* msg)
 #include "../compression.cpp"
 
 #include "../memory/pool.cpp"
+#include "../memory/sub_buffer.cpp"
 #include "scratch_buffer.cpp"
+#include "skyland/sharedVariable.hpp"
+
+skyland::SharedVariable* skyland::SharedVariable::load(const char*)
+{
+    return nullptr;
+}
+
+void logic_error(const char* file, int line)
+{
+    std::cerr << "logic error: " << file << ":" << line << std::endl;
+    exit(1);
+}
 
 #else
 #include "platform/platform.hpp"
@@ -419,6 +466,52 @@ static void compact();
 
 
 
+static bool invalidate_copies(const char* path, int keep_offset);
+
+
+
+// A store writes the new copy of a file before invalidating the old one. If
+// power was lost in between, the last record in the log is the new copy, and
+// the old copy is still valid.
+static void invalidate_superseded_copies()
+{
+    auto offset = start_offset + sizeof(Root);
+
+    int last_offset = -1;
+    Record last;
+
+    while (offset < end_offset) {
+        Record r;
+        PLATFORM.read_save_data(&r, sizeof r, offset);
+
+        if (r.file_info_.name_length_ == 0xff) {
+            break;
+        }
+
+        last_offset = offset;
+        last = r;
+
+        offset += r.full_size();
+    }
+
+    if (last_offset == -1 or
+        last.invalidate_.get() not_eq Record::InvalidateStatus::valid or
+        last.file_info_.name_length_ > FS_MAX_PATH) {
+        return;
+    }
+
+    char file_name[FS_MAX_PATH + 1];
+    PLATFORM.read_save_data(
+        file_name, last.file_info_.name_length_, last_offset + sizeof last);
+    file_name[last.file_info_.name_length_] = '\0';
+
+    if (invalidate_copies(file_name, last_offset)) {
+        info(format("recovered interrupted write to %", file_name));
+    }
+}
+
+
+
 static bool is_path_bad(const char* name)
 {
     if (*name not_eq '/') {
@@ -545,6 +638,8 @@ InitStatus initialize(const InitConfig& conf)
     if (reformat) {
         compact();
     }
+
+    invalidate_superseded_copies();
 
     __path_cache_create();
 
@@ -708,23 +803,15 @@ bool file_exists(const char* path)
 
 
 
-void unlink_file(const char* path)
+// Invalidates copies of path preceding keep_offset, or all copies for -1.
+static bool invalidate_copies(const char* path, int keep_offset)
 {
-    AutoreleaseLock guard;
-    if (not guard.acquire()) {
-        return;
-    }
-
-    if (not __path_cache_file_exists_maybe(path)) {
-        return;
-    }
-
     Record r;
 
     bool freed = false;
 
     auto off = find_file(path, r);
-    while (off not_eq -1) {
+    while (off not_eq -1 and off not_eq keep_offset) {
         // NOTE: first byte of record holds invalidate bytes.
         static_assert(sizeof(Record) == sizeof(Record::FileInfo) + 2);
         auto stat = Record::InvalidateStatus::invalid;
@@ -736,7 +823,23 @@ void unlink_file(const char* path)
         off = find_file(path, r);
     }
 
-    if (freed) {
+    return freed;
+}
+
+
+
+void unlink_file(const char* path)
+{
+    AutoreleaseLock guard;
+    if (not guard.acquire()) {
+        return;
+    }
+
+    if (not __path_cache_file_exists_maybe(path)) {
+        return;
+    }
+
+    if (invalidate_copies(path, -1)) {
         __path_cache_destroy();
         __path_cache_create();
     }
@@ -940,29 +1043,29 @@ bool store_file_data(const char* path,
         existing_size += sizeof(Record) + path_total;
     }
 
-    const bool insufficient_space_remaining = (required_space >= avail_space);
-    const bool sufficient_space_after_defrag =
-        avail_space + gap_space + existing_size > required_space;
-
-    if (insufficient_space_remaining and sufficient_space_after_defrag) {
-        // We can reclaim enough space to store the file by compacting the
-        // storage data to squeeze out gaps.
-
-        // We counted the size of the file that we're overwriting toward the
-        // available space total. So we have to unlink it.
-        unlink_file(path);
-
-        compact();
-    } else if (required_space >= avail_space) {
-        // NOTE: don't unlink the existing file, we don't have enough space to
-        // store the replacement.
-        if (input_padding) {
-            input.pop_back();
+    if (required_space >= avail_space) {
+        if (avail_space + gap_space > required_space) {
+            // The existing copy survives compaction, so the overwrite below
+            // stays safe against power loss.
+            compact();
+        } else if (avail_space + gap_space + existing_size > required_space) {
+            // Only fits if we reclaim the existing copy's space, so this case
+            // isn't safe against power loss.
+            unlink_file(path);
+            compact();
+        } else {
+            // NOTE: don't unlink the existing file, we don't have enough space
+            // to store the replacement.
+            if (input_padding) {
+                input.pop_back();
+            }
+            return false;
         }
-        return false;
     }
 
-    unlink_file(path);
+    // NOTE: the old copy is invalidated only after the new one is fully
+    // written, so a power loss can't lose the file. See
+    // invalidate_superseded_copies().
 
     AutoreleaseLock guard;
     if (not guard.acquire()) {
@@ -976,6 +1079,7 @@ bool store_file_data(const char* path,
 
     // info( format("calculated crc %", crc8));
 
+    const auto record_offset = end_offset;
     auto off = end_offset;
     static_assert(sizeof(Record) == sizeof(Record::FileInfo) + 2);
     ++off; // Skip the invalid bytes, which we don't want to write yet.
@@ -1017,6 +1121,8 @@ bool store_file_data(const char* path,
     write_errors += batch_write(off, input.begin(), input.end());
 
     end_offset = off;
+
+    invalidate_copies(path, record_offset);
 
     __path_cache_insert(path);
 
@@ -1182,6 +1288,15 @@ void reset()
 
 
 
+u32 expected_compacted_end()
+{
+    u32 total = start_offset + sizeof(Root);
+    walk([&total](const char*, u32 size) { total += size; });
+    return total;
+}
+
+
+
 bool basic_readwrite()
 {
     Platform pfrm(".regr_input", ".regr_output");
@@ -1269,18 +1384,21 @@ bool persistence()
 bool compaction()
 {
     Buffer<std::pair<StringBuffer<68>, Vector<char>>, 9> files;
+    u32 expected_end = 0;
 
     {
         Platform pfrm(".regr_input", ".regr_output");
         initialize({.offset_ = 8});
 
-        walk([&files](const char* path) {
+        walk([&files](const char* path, u32) {
             files.emplace_back();
             files.back().first = path;
             read_file_data(path, files.back().second);
             std::cout << path << ", " << files.back().second.size()
                       << std::endl;
         });
+
+        expected_end = expected_compacted_end();
 
         compact();
 
@@ -1307,9 +1425,10 @@ bool compaction()
     Platform pfrm(".regr_output", ".regr_output2");
     initialize({.offset_ = 8});
 
-    if (end_offset not_eq 1482) {
+    if (end_offset not_eq expected_end) {
         std::cerr << "end offset does not match expected!"
-                  << " (" << end_offset << ")" << std::endl;
+                  << " (" << end_offset << ", expected " << expected_end
+                  << ")" << std::endl;
         return false;
     }
 
@@ -1342,6 +1461,8 @@ bool compaction()
 bool write_triggered_compaction()
 {
     Buffer<std::pair<StringBuffer<68>, Vector<char>>, 9> files;
+    u32 expected_end = 0;
+    u32 expected_gap = 0;
 
     Vector<char> test;
     for (int i = 0; i < 1000; ++i) {
@@ -1355,16 +1476,35 @@ bool write_triggered_compaction()
         auto stats = statistics();
         std::cout << "bytes remaining " << stats.bytes_available_ << std::endl;
 
-        walk([&files](const char* path) {
+        walk([&files](const char* path, u32) {
             files.emplace_back();
             files.back().first = path;
             read_file_data(path, files.back().second);
         });
 
-        // trigger compaction
-        while (gap_space not_eq 0) {
-            store_file_data("/stuff.dat", test);
+        bool compacted = false;
+        for (int i = 0; i < 1000 and not compacted; ++i) {
+            const auto prev_end = end_offset;
+            if (not store_file_data("/stuff.dat", test)) {
+                std::cout << "store failed?!" << std::endl;
+                return false;
+            }
+            compacted = end_offset < prev_end;
         }
+
+        if (not compacted) {
+            std::cout << "compaction never triggered?!" << std::endl;
+            return false;
+        }
+
+        // The replaced copy should be the only gap.
+        if (end_offset not_eq expected_compacted_end() + gap_space) {
+            std::cout << "log not packed after compaction?!" << std::endl;
+            return false;
+        }
+
+        expected_end = end_offset;
+        expected_gap = gap_space;
 
         for (auto& kvp : files) {
             Vector<char> data;
@@ -1390,13 +1530,13 @@ bool write_triggered_compaction()
     Platform pfrm(".regr_output", ".regr_output2");
     initialize({.offset_ = 8});
 
-    if (end_offset not_eq 2500) {
+    if (end_offset not_eq expected_end) {
         std::cerr << "end offset does not match expected! (" << end_offset
-                  << ")" << std::endl;
+                  << ", expected " << expected_end << ")" << std::endl;
         return false;
     }
 
-    if (gap_space not_eq 0) {
+    if (gap_space not_eq expected_gap) {
         std::cout << "gap space bad?! " << gap_space << std::endl;
         return false;
     }
@@ -1414,6 +1554,127 @@ bool write_triggered_compaction()
                 return false;
             }
         }
+    }
+
+    return true;
+}
+
+
+
+static bool file_contents_eq(const char* path, Vector<char>& expected)
+{
+    Vector<char> data;
+    read_file_data(path, data);
+
+    if (data.size() not_eq expected.size()) {
+        return false;
+    }
+
+    for (u32 i = 0; i < data.size(); ++i) {
+        if (data[i] not_eq expected[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+
+// Power loss after each write of an overwrite should leave the old or the new
+// contents.
+bool overwrite_power_loss()
+{
+    const char* path = "/save/atomic.dat";
+
+    Vector<char> old_data;
+    for (int i = 0; i < 50; ++i) {
+        old_data.push_back('o');
+    }
+
+    Vector<char> new_data;
+    for (int i = 0; i < 150; ++i) {
+        new_data.push_back('n');
+    }
+
+    int store_writes = 0;
+    Vector<char> other_data;
+    {
+        reset();
+        Platform pfrm(".regr_input", ".regr_scratch");
+        initialize({.offset_ = 8});
+        read_file_data("/mods/init.lisp", other_data);
+        store_file_data(path, old_data);
+        const int before = Platform::write_count_;
+        store_file_data(path, new_data);
+        store_writes = Platform::write_count_ - before;
+    }
+
+    if (other_data.size() == 0 or store_writes == 0) {
+        std::cerr << "test setup failed" << std::endl;
+        return false;
+    }
+
+    for (int crash_at = 0; crash_at <= store_writes; ++crash_at) {
+        {
+            reset();
+            Platform pfrm(".regr_input", ".regr_crash");
+            initialize({.offset_ = 8});
+            store_file_data(path, old_data);
+
+            Platform::writes_until_power_loss_ = crash_at;
+            try {
+                store_file_data(path, new_data);
+            } catch (const Platform::PowerLoss&) {
+            }
+            Platform::writes_until_power_loss_ = -1;
+        }
+
+        reset();
+        Platform pfrm(".regr_crash", ".regr_crash2");
+        initialize({.offset_ = 8});
+
+        const bool has_old = file_contents_eq(path, old_data);
+        const bool has_new = file_contents_eq(path, new_data);
+
+        if (not has_old and not has_new) {
+            std::cerr << "power loss after " << crash_at << " of "
+                      << store_writes << " writes lost the file!" << std::endl;
+            return false;
+        }
+
+        if (crash_at == store_writes and not has_new) {
+            std::cerr << "completed store did not persist new data"
+                      << std::endl;
+            return false;
+        }
+
+        if (not file_contents_eq("/mods/init.lisp", other_data)) {
+            std::cerr << "power loss after " << crash_at
+                      << " writes corrupted an unrelated file!" << std::endl;
+            return false;
+        }
+
+        if (file_revisions(path) < 1) {
+            return false;
+        }
+
+        int valid_copies = 0;
+        walk([&](const char* name, u32) {
+            if (str_eq(name, path)) {
+                ++valid_copies;
+            }
+        });
+        if (valid_copies not_eq 1) {
+            std::cerr << "power loss after " << crash_at << " writes left "
+                      << valid_copies << " valid copies" << std::endl;
+            return false;
+        }
+    }
+
+    if (Platform::bad_writes_) {
+        std::cerr << "detected writes to non-erased flash" << std::endl;
+        return false;
     }
 
     return true;
@@ -1444,6 +1705,7 @@ void regression()
     TEST_CASE(persistence);
     TEST_CASE(compaction);
     TEST_CASE(write_triggered_compaction);
+    TEST_CASE(overwrite_power_loss);
 
     puts("");
     std::cout << pass_count << " tests passed" << std::endl;
@@ -1480,7 +1742,7 @@ int main()
 
     std::cout << "initial walk: " << std::endl;
     flash_filesystem::walk(
-        [](const char* name) { std::cout << name << std::endl; });
+        [](const char* name, u32) { std::cout << name << std::endl; });
 
 
     std::cout << "used: " << flash_filesystem::sector_used() << std::endl;
@@ -1507,7 +1769,7 @@ int main()
     puts("");
 
     flash_filesystem::walk(
-        [](const char* name) { std::cout << name << std::endl; });
+        [](const char* name, u32) { std::cout << name << std::endl; });
 
     std::cout << "used: " << flash_filesystem::sector_used() << std::endl;
     std::cout << "avail: " << flash_filesystem::sector_avail() << std::endl;
@@ -1520,7 +1782,7 @@ int main()
     puts("");
 
     flash_filesystem::walk(
-        [](const char* name) { std::cout << name << std::endl; });
+        [](const char* name, u32) { std::cout << name << std::endl; });
 
     std::cout << "used: " << flash_filesystem::sector_used() << std::endl;
     std::cout << "avail: " << flash_filesystem::sector_avail() << std::endl;
@@ -1548,6 +1810,6 @@ int main()
     flash_filesystem::store_file_data("/save/macro.dat", test);
 
     flash_filesystem::walk(
-        [](const char* name) { std::cout << name << std::endl; });
+        [](const char* name, u32) { std::cout << name << std::endl; });
 }
 #endif // __TEST__
