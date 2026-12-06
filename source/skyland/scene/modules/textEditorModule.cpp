@@ -688,6 +688,10 @@ TextEditorModule::TextEditorModule(UserContext&& user_context,
             for (char c : tmp_buffer) {
                 text_buffer_.push_back(load_glyph(c));
             }
+            if (flash_filesystem::parse_revision_path(file_path)) {
+                user_context_.readonly_ = true;
+                file_mode_ = FileMode::readonly;
+            }
         } else {
             if (file_path[0] == '/') {
                 ++file_path;
@@ -812,7 +816,11 @@ void TextEditorModule::enter(Scene& prev)
         StringBuffer<32> temp("  text editor  ");
         switch (syntax_mode_) {
         case SyntaxMode::lisp:
-            temp += "(lisp mode)";
+            if (user_context_.readonly_) {
+                temp += "(readonly) ";
+            } else {
+                temp += "(lisp mode)";
+            }
             break;
 
         case SyntaxMode::plain_text:

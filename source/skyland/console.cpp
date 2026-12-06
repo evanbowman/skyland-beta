@@ -183,7 +183,8 @@ public:
 
             PLATFORM.walk_filesystem([&](const char* path, u32 size) {
                 StringBuffer<64> prefix(parsed[1].c_str());
-                if (starts_with(prefix.c_str(), StringBuffer<64>(path))) {
+                StringBuffer<64> path_buf(path);
+                if (starts_with(prefix.c_str(), path_buf)) {
                     PLATFORM.remote_console().printline(path, "");
                     if (PLATFORM.has_slow_cpu()) {
                         PLATFORM.sleep(2);

@@ -187,7 +187,8 @@ Root load_root();
 template <typename F> void walk_directory(const char* directory, F callback)
 {
     walk([callback, directory](const char* path) {
-        auto remainder = starts_with(directory, StringBuffer<max_path>(path));
+        StringBuffer<max_path> path_buf(path);
+        auto remainder = starts_with(directory, path_buf);
         if (remainder) {
             callback(remainder);
         }

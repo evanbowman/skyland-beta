@@ -227,19 +227,9 @@ ScenePtr DlcManagerModule::update(Time delta)
         folder += (*patches_)->list_[index_].name_.c_str();
 
         auto destroy_file = [&](const char* const path, u32 size) {
-            StringBuffer<flash_filesystem::max_path> path_str(path);
-            // FIXME: bug??!! path pointer seems to be completely wiped out
-            // after this line. I've investigated this over and over again, and
-            // I just can't make any sense of it. Seeing as I'm passing a lambda
-            // to another lambda to a function template to another function
-            // template, I do wonder if there may be an obscure compiler bug, as
-            // I've been using this StringBuffer<> class for years, and I've
-            // never seen any issues like this. I'm always inclined to blame
-            // myself whenever the code breaks, as compiler bugs are so rare,
-            // but I'm just stumped on this one.
             StringBuffer<flash_filesystem::max_path> full_path;
             full_path += folder;
-            full_path += path_str;
+            full_path += path;
             flash_filesystem::unlink_file(full_path.c_str());
         };
 

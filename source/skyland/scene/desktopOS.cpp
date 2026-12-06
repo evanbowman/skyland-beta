@@ -889,9 +889,20 @@ public:
         void build_menu_bar_opts() override
         {
             if (auto file_menu = g_os_->insert_dropdown_menu("File")) {
-                if (selected_file_ > -1) {
+                if (selected_file_ > -1 and impl_->in_revision_view()) {
+                    file_menu->add_option("restore", [] {
+                        if (auto win = (SeekerWindow*)g_os_->get_window(
+                                "Seeker")) {
+                            win->impl_->restore_revision(win->selected_file_);
+                            win->selected_file_ = -1;
+                            g_os_->repaint_windows();
+                        }
+                    });
+                } else if (selected_file_ > -1 and
+                           not impl_->in_trash_view()) {
                     auto ent = impl_->select_entry(selected_file_, false);
-                    if (ent[ent.length() - 1] not_eq '/') {
+                    if (not ent.empty() and
+                        ent[ent.length() - 1] not_eq '/') {
                         file_menu->add_option("delete", [] {
                             if (auto win = (SeekerWindow*)g_os_->get_window(
                                     "Seeker")) {
@@ -901,6 +912,19 @@ public:
                                 flash_filesystem::unlink_file(ent.c_str());
                             }
                         });
+                        if (impl_->selected_filesystem_ ==
+                            FileBrowserModule::sram) {
+                            file_menu->add_option("history", [] {
+                                if (auto win =
+                                        (SeekerWindow*)g_os_->get_window(
+                                            "Seeker")) {
+                                    win->impl_->show_history(
+                                        win->selected_file_);
+                                    win->selected_file_ = -1;
+                                    g_os_->repaint_windows();
+                                }
+                            });
+                        }
                     }
                 }
 
@@ -931,10 +955,8 @@ public:
 
             if (not ent.empty()) {
                 if (double_click_timer_ > 0 and click_index_ == index) {
-                    using MatchStr = StringBuffer<6>;
-                    if (ends_with(ent, MatchStr(".dat")) or
-                        ends_with(ent, MatchStr(".bin")) or
-                        ends_with(ent, MatchStr(".raw"))) {
+                    auto ext = get_extension(ent);
+                    if (ext == ".dat" or ext == ".bin" or ext == ".raw") {
                         // Don't open with TextEdit
                     } else {
                         g_os_->open_application(

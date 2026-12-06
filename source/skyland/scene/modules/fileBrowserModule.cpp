@@ -14,6 +14,7 @@
 #include "platform/flash_filesystem.hpp"
 #include "skyland/scene/createFileScene.hpp"
 #include "skyland/scene/paintScene.hpp"
+#include "skyland/save.hpp"
 #include "skyland/scene/titleScreenScene.hpp"
 #include "skyland/skyland.hpp"
 #include "textEditorModule.hpp"
@@ -34,12 +35,23 @@ static const auto highlight_colors =
 
 
 
+static const char* const trash_folder = ".trash/";
+
+
+
 FileBrowserModule::FileBrowserModule(UserContext&& user_context,
                                      const char* path,
                                      bool is_rom_path)
     : user_context_(std::move(user_context))
 {
     path_ = allocate<PathBuffer>("fs-path-buffer");
+
+    bool in_trash = false;
+    if (not is_rom_path) {
+        if (auto rp = flash_filesystem::parse_revision_path(path)) {
+            in_trash = not flash_filesystem::file_exists(rp->path_.c_str());
+        }
+    }
 
     StringBuffer<max_folder_name> temp;
     u32 path_len = PLATFORM.strlen(path);
@@ -50,6 +62,17 @@ FileBrowserModule::FileBrowserModule(UserContext&& user_context,
         if (path[i] == '/') {
             (*path_)->emplace_back(temp);
             temp.clear();
+            if (in_trash and (*path_)->size() == 1) {
+                (*path_)->emplace_back(trash_folder);
+            }
+        }
+    }
+
+    if (not is_rom_path) {
+        if (auto rp = flash_filesystem::parse_revision_path(temp.c_str())) {
+            StringBuffer<max_folder_name> folder(rp->path_.c_str());
+            folder += ";/";
+            (*path_)->emplace_back(folder);
         }
     }
 
@@ -127,6 +150,11 @@ void FileBrowserModule::append_file_size(Text& txt, const char* str, u32 size)
         return;
     }
 
+    const auto len = PLATFORM.strlen(str);
+    if (size == 0 and len and str[len - 1] == '/') {
+        return;
+    }
+
     auto size_field = stringify(size);
     if (size == 0) {
         size_field = "?";
@@ -162,6 +190,9 @@ void FileBrowserModule::repaint()
 
     u32 line_count = 0;
     auto enq_line = [&](const char* text, u32 size) {
+        if (line_count == lines_.capacity()) {
+            return;
+        }
         if (lines_.size() > line_count) {
             lines_[line_count].assign(text);
         } else {
@@ -259,7 +290,28 @@ void FileBrowserModule::repaint()
         break;
 
     case SelectedFilesystem::sram: {
-        flash_filesystem::walk(walk_fs);
+        if (in_revision_view()) {
+            list_revisions();
+        } else if (in_trash_view()) {
+            flash_filesystem::walk_deleted([&walk_fs](const char* path) {
+                u32 size = 0;
+                flash_filesystem::walk_revisions(
+                    path, [&size](const flash_filesystem::RevisionInfo& r) {
+                        if (r.index_ == 0) {
+                            size = r.size_;
+                        }
+                    });
+                StringBuffer<200> trash_path("/");
+                trash_path += trash_folder;
+                trash_path += path + 1;
+                walk_fs(trash_path.c_str(), size);
+            });
+        } else {
+            flash_filesystem::walk(walk_fs);
+            if ((*path_)->size() == 1) {
+                (*cwd_names_)->push_back({trash_folder, 0});
+            }
+        }
 
         auto stats = flash_filesystem::statistics();
         u8 y = 19;
@@ -338,6 +390,9 @@ StringBuffer<16> get_extension(const StringBuffer<200>& cwd)
     bool found_extension = false;
 
     for (auto c : cwd) {
+        if (c == ';') {
+            break;
+        }
         if (c == '.') {
             if (not result.empty()) {
                 result.clear();
@@ -373,33 +428,156 @@ TextEditorModule::SyntaxMode file_edit_mode(const StringBuffer<200>& path)
 
 void FileBrowserModule::show_opts()
 {
-    info_->assign("file: ");
-
     auto highlight_colors =
         FontColors{custom_color(0x007cbf), custom_color(0xffffff)};
 
-    if (opt_index_ == 0) {
-        info_->append("create", highlight_colors);
-    } else {
-        info_->append("create");
+    if (in_revision_view()) {
+        info_->assign("revision: ");
+        info_->append("restore", highlight_colors);
+        return;
     }
-    info_->append(" ");
 
+    info_->assign("file: ");
 
-    if (opt_index_ == 1) {
-        info_->append("delete", highlight_colors);
-    } else {
-        info_->append("delete");
+    const char* opts[] = {"create", "delete", "history"};
+    for (int i = 0; i < 3; ++i) {
+        if (opt_index_ == i) {
+            info_->append(opts[i], highlight_colors);
+        } else {
+            info_->append(opts[i]);
+        }
+        info_->append(" ");
     }
-    info_->append(" ");
+}
 
 
-    if (opt_index_ == 2) {
-        info_->append("cancel", highlight_colors);
-    } else {
-        info_->append("cancel");
+
+int FileBrowserModule::opt_count() const
+{
+    return in_revision_view() ? 1 : 3;
+}
+
+
+
+StringBuffer<200> FileBrowserModule::parent_dir() const
+{
+    StringBuffer<200> result;
+    for (u32 i = 0; i + 1 < (*path_)->size(); ++i) {
+        result += (**path_)[i];
     }
-    info_->append(" ");
+    return result;
+}
+
+
+
+StringBuffer<200> FileBrowserModule::untrash(const StringBuffer<200>& path)
+{
+    StringBuffer<200> prefix("/");
+    prefix += trash_folder;
+
+    if (auto rest = starts_with(prefix.c_str(), path)) {
+        StringBuffer<200> result("/");
+        result += rest;
+        return result;
+    }
+    return path;
+}
+
+
+
+StringBuffer<200> FileBrowserModule::entry_path(int entry) const
+{
+    auto path = in_revision_view() ? untrash(parent_dir()) : cwd();
+    path += (**cwd_names_)[entry].name_;
+    return path;
+}
+
+
+
+bool FileBrowserModule::in_revision_view() const
+{
+    if (selected_filesystem_ not_eq SelectedFilesystem::sram or
+        (*path_)->size() < 2) {
+        return false;
+    }
+    auto& last = (**path_)[(*path_)->size() - 1];
+    return last.length() > 2 and last[last.length() - 2] == ';';
+}
+
+
+
+bool FileBrowserModule::in_trash_view() const
+{
+    return selected_filesystem_ == SelectedFilesystem::sram and
+           (*path_)->size() >= 2 and (**path_)[1] == trash_folder and
+           not in_revision_view();
+}
+
+
+
+void FileBrowserModule::list_revisions()
+{
+    auto folder = (**path_)[(*path_)->size() - 1];
+    StringBuffer<max_folder_name> name;
+    for (u32 i = 0; i + 2 < folder.length(); ++i) {
+        name.push_back(folder[i]);
+    }
+
+    auto file = untrash(parent_dir());
+    file += name;
+
+    Vector<flash_filesystem::RevisionInfo> revs;
+    flash_filesystem::walk_revisions(
+        file.c_str(),
+        [&revs](const flash_filesystem::RevisionInfo& r) { revs.push_back(r); });
+
+    for (int i = (int)revs.size() - 1; i >= 0; --i) {
+        StringBuffer<max_folder_name> entry(name.c_str());
+        entry += ";";
+        if (revs[i].index_ not_eq 0) {
+            entry += "-";
+        }
+        entry += stringify(revs[i].index_);
+        (*cwd_names_)->push_back({entry.c_str(), revs[i].size_});
+    }
+}
+
+
+
+bool FileBrowserModule::show_history(int entry)
+{
+    if (selected_filesystem_ not_eq SelectedFilesystem::sram or
+        in_revision_view() or
+        entry >= (int)(*cwd_names_)->size()) {
+        return false;
+    }
+
+    auto& name = (**cwd_names_)[entry].name_;
+    if (name[name.length() - 1] == '/') {
+        return false;
+    }
+
+    StringBuffer<max_folder_name> folder(name.c_str());
+    folder += ";/";
+    on_dir_changed();
+    (*path_)->emplace_back(folder);
+    return true;
+}
+
+
+
+bool FileBrowserModule::restore_revision(int entry)
+{
+    if (not in_revision_view() or entry >= (int)(*cwd_names_)->size()) {
+        return false;
+    }
+
+    auto path = entry_path(entry);
+    if (auto rp = flash_filesystem::parse_revision_path(path.c_str())) {
+        return save::restore_revision(rp->path_.c_str(), rp->revision_);
+    }
+
+    return false;
 }
 
 
@@ -497,21 +675,35 @@ ScenePtr FileBrowserModule::update(Time delta)
         if (APP.player().button_down(Button::left) and opt_index_ > 0) {
             --opt_index_;
             show_opts();
-        } else if (APP.player().button_down(Button::right) and opt_index_ < 2) {
+        } else if (APP.player().button_down(Button::right) and
+                   opt_index_ < opt_count() - 1) {
             ++opt_index_;
             show_opts();
         } else if (APP.player().button_down(Button::action_2)) {
             mode_ = Mode::browse;
             repaint();
         } else if (APP.player().button_down(Button::action_1)) {
+            const int entry = scroll_index_ + line_offset_;
+            const bool has_entry = entry < (int)(**cwd_names_).size();
+
+            if (in_revision_view()) {
+                if (has_entry and restore_revision(entry)) {
+                    on_dir_changed();
+                    PLATFORM.speaker().play_sound("button_wooden", 3);
+                }
+                mode_ = Mode::browse;
+                repaint();
+                return null_scene();
+            }
+
             switch (opt_index_) {
             case 0: // create
                 return make_scene<CreateFileScene>(cwd().c_str());
                 break;
 
             case 1: // delete
-                if ((**cwd_names_).size() not_eq 0) {
-                    auto selected = (**cwd_names_)[scroll_index_];
+                if (has_entry) {
+                    auto selected = (**cwd_names_)[entry];
                     if (selected.name_[selected.name_.length() - 1] == '/') {
                         // Do not allow deletion of a directory...
                     } else {
@@ -524,7 +716,10 @@ ScenePtr FileBrowserModule::update(Time delta)
                 }
                 break;
 
-            case 2: // cancel
+            case 2: // history
+                if (has_entry and show_history(entry)) {
+                    PLATFORM.speaker().play_sound("button_wooden", 3);
+                }
                 break;
             }
             mode_ = Mode::browse;
@@ -589,14 +784,17 @@ ScenePtr FileBrowserModule::update(Time delta)
                    APP.player().button_down(Button::action_1)) {
             if ((**cwd_names_).size() not_eq 0) {
                 PLATFORM.speaker().play_sound("button_wooden", 3);
-                auto selected = (**cwd_names_)[scroll_index_];
+                const int entry = scroll_index_ + line_offset_;
+                auto selected = (**cwd_names_)[entry];
                 if (selected.name_[selected.name_.length() - 1] == '/') {
                     on_dir_changed();
                     (*path_)->emplace_back(selected.name_);
                     repaint();
+                } else if (in_trash_view()) {
+                    show_history(entry);
+                    repaint();
                 } else {
-                    auto path = this->cwd();
-                    path += selected.name_;
+                    auto path = entry_path(entry);
 
                     if (on_select_) {
                         PLATFORM.speaker().play_sound("button_wooden", 3);
@@ -619,7 +817,7 @@ ScenePtr FileBrowserModule::update(Time delta)
                     }
                 }
             }
-        } else if (not gui_mode_ and
+        } else if (not gui_mode_ and not in_trash_view() and
                    (APP.player().button_down(Button::start) or
                     APP.player().button_down(Button::select))) {
             mode_ = Mode::options;
@@ -762,17 +960,21 @@ StringBuffer<200> FileBrowserModule::select_entry(int opt, bool visit)
 
     case SelectedFilesystem::sram:
         if ((**cwd_names_).size() not_eq 0) {
-            auto selected = (**cwd_names_)[opt];
+            int entry = opt + line_offset_;
+            auto selected = (**cwd_names_)[entry];
             if (selected.name_[selected.name_.length() - 1] == '/') {
                 if (visit) {
                     on_dir_changed();
                     (*path_)->emplace_back(selected.name_);
                 }
                 return "";
+            } else if (in_trash_view()) {
+                if (visit) {
+                    show_history(entry);
+                }
+                return "";
             } else {
-                auto path = this->cwd();
-                path += selected.name_;
-                return path;
+                return entry_path(entry);
             }
         }
         break;

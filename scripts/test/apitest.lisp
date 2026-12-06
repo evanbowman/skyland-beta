@@ -455,6 +455,55 @@
   ;; FIXME: this doesn't work on PC
   (assert-v (not (file-exists? "/test.dat"))))
 
+;; The two stores above outlive the unlink as old revisions.
+(defn rev-test-deleted? (path)
+  (filter (lambda (p) (equal p path)) (file-deleted)))
+
+(let ((revs (file-revisions "/test.dat"))
+      (str "some text!"))
+  (ensure (assert-v (> (length revs) 1)))
+  (ensure (assert-eq "/test.dat;0" (car revs)))
+  (ensure (assert-eq "/test.dat;-1" (cadr revs)))
+  (ensure (assert-v (rev-test-deleted? "/test.dat")))
+
+  (let ((file (file-open "/test.dat;0")))
+    (ensure (assert-eq (string str str)
+                       (bytes-to-string
+                        (file-read file 0 (* 2 (length str)))))))
+
+  (ensure (assert-v (file-restore "/test.dat;-1")))
+  (ensure (assert-v (not (rev-test-deleted? "/test.dat"))))
+  (let ((file (file-open "/test.dat")))
+    (ensure (assert-eq str (bytes-to-string
+                            (file-read file 0 (file-size file))))))
+  (file-unlink "/test.dat"))
+
+;; Restoring either half of an adventure save restores the matching other half.
+(defn rev-test-write (path str)
+  (let ((f (file-open path)))
+    (file-write! f 0 (string-to-bytes str))
+    (file-store f)))
+
+(defn rev-test-read (path)
+  (let ((f (file-open path)))
+    (bytes-to-string (file-read f 0 (file-size f)))))
+
+(rev-test-write "/test/adventure.dat" "dat-1")
+(rev-test-write "/test/adventure.lisp" "lsp-1")
+(rev-test-write "/test/adventure.dat" "dat-2")
+(rev-test-write "/test/adventure.lisp" "lsp-2")
+
+(ensure (assert-v (file-restore "/test/adventure.dat;-1")))
+(ensure (assert-eq "dat-1" (rev-test-read "/test/adventure.dat")))
+(ensure (assert-eq "lsp-1" (rev-test-read "/test/adventure.lisp")))
+
+(ensure (assert-v (file-restore "/test/adventure.lisp;-1")))
+(ensure (assert-eq "dat-2" (rev-test-read "/test/adventure.dat")))
+(ensure (assert-eq "lsp-2" (rev-test-read "/test/adventure.lisp")))
+
+(file-unlink "/test/adventure.dat")
+(file-unlink "/test/adventure.lisp")
+
 
 (end-test)
 

@@ -1449,6 +1449,50 @@ o──────────────────────────�
 
 o────────────────────────────o
 
+ (file-revisions path)
+
+ Returns paths naming the old
+ revisions of a file still
+ present in save RAM, newest
+ first, e.g.
+ ("/save/x.lisp;0"
+  "/save/x.lisp;-1" ...)
+
+ You can pass these paths to
+ file-open. Old revisions are
+ discarded whenever the save
+ RAM filesystem compacts
+ itself.
+
+
+o────────────────────────────o
+
+ (file-restore revision-path)
+
+ Make an old revision, as
+ returned by file-revisions,
+ the current version of the
+ file. Restoring a revision of
+ an adventure save also
+ restores the matching .dat or
+ .lisp file.
+
+ Returns true on success.
+
+
+o────────────────────────────o
+
+ (file-deleted)
+
+ Returns a list of deleted
+ files that still have old
+ revisions in save RAM. Use
+ file-revisions and
+ file-restore to recover them.
+
+
+o────────────────────────────o
+
  (file-get-line path line)
 
  Retrieve a string containing

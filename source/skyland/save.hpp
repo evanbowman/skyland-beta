@@ -106,5 +106,11 @@ void erase();
 
 
 
+// Restores an old revision of a file. Restoring a revision of an adventure save
+// (.dat or .lisp) also restores the partner file written alongside it.
+bool restore_revision(const char* path, int revision);
+
+
+
 } // namespace save
 } // namespace skyland

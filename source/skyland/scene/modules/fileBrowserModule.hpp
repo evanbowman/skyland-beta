@@ -111,6 +111,15 @@ public:
     void on_dir_changed();
 
 
+    // Revisions of a file are shown as a pseudo-directory named "file;/",
+    // listing entries like "file;-1". Deleted files are listed under
+    // "/.trash/", which mirrors the directories they were deleted from.
+    bool in_revision_view() const;
+    bool in_trash_view() const;
+    bool show_history(int entry);
+    bool restore_revision(int entry);
+
+
     enum SelectedFilesystem {
         none,
         sram,
@@ -143,6 +152,11 @@ private:
     bool exit_to_title_ = false;
 
     void show_opts();
+    int opt_count() const;
+    StringBuffer<200> parent_dir() const;
+    StringBuffer<200> entry_path(int entry) const;
+    static StringBuffer<200> untrash(const StringBuffer<200>& path);
+    void list_revisions();
     void append_file_size(Text& txt, const char* str, u32 size);
 
 

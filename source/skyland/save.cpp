@@ -280,6 +280,109 @@ bool load(const char* prefix_path, PersistentData& d)
 
 
 
+using flash_filesystem::RevisionInfo;
+
+
+
+static Optional<RevisionInfo> find_revision(const char* path, int revision)
+{
+    Optional<RevisionInfo> result;
+    flash_filesystem::walk_revisions(path, [&](const RevisionInfo& r) {
+        if (r.index_ == revision) {
+            result = r;
+        }
+    });
+    return result;
+}
+
+
+
+// save::store() writes adventure.dat, then adventure.lisp, so a .dat revision
+// pairs with the first .lisp revision after it in the log, and vice versa.
+static Optional<RevisionInfo> find_partner(const char* path,
+                                           const RevisionInfo& rev,
+                                           const char* partner,
+                                           bool rev_is_dat)
+{
+    auto newer = rev.index_ > 0 ? find_revision(path, rev.index_ - 1)
+                                : Optional<RevisionInfo>{};
+    auto older = find_revision(path, rev.index_ + 1);
+
+    Optional<RevisionInfo> result;
+    flash_filesystem::walk_revisions(partner, [&](const RevisionInfo& r) {
+        if (rev_is_dat) {
+            if (not result and r.log_position_ > rev.log_position_ and
+                (not newer or r.log_position_ < newer->log_position_)) {
+                result = r;
+            }
+        } else if (r.log_position_ < rev.log_position_ and
+                   (not older or r.log_position_ > older->log_position_)) {
+            result = r;
+        }
+    });
+
+    return result;
+}
+
+
+
+bool restore_revision(const char* path, int revision)
+{
+    StringBuffer<flash_filesystem::max_path> path_str(path);
+    StringBuffer<16> dat_name("adventure.dat");
+    StringBuffer<16> lisp_name("adventure.lisp");
+
+    const bool is_dat = ends_with(dat_name, path_str);
+    const bool is_lisp = ends_with(lisp_name, path_str);
+
+    if (not is_dat and not is_lisp) {
+        return flash_filesystem::restore_file_revision(path, revision);
+    }
+
+    auto partner = path_str;
+    for (u32 i = 0; i < (is_dat ? dat_name : lisp_name).length(); ++i) {
+        partner.pop_back();
+    }
+    partner += is_dat ? lisp_name : dat_name;
+
+    auto rev = find_revision(path, revision);
+    if (not rev) {
+        return false;
+    }
+
+    auto other = find_partner(path, *rev, partner.c_str(), is_dat);
+    if (not other) {
+        return flash_filesystem::restore_file_revision(path, revision);
+    }
+
+    // Read both before storing either: a store may compact the log, discarding
+    // old revisions.
+    Vector<char> data;
+    Vector<char> other_data;
+    flash_filesystem::read_file_revision(path, revision, data);
+    flash_filesystem::read_file_revision(
+        partner.c_str(), other->index_, other_data);
+
+    auto store = [](const char* p, Vector<char>& d, const RevisionInfo& r) {
+        if (r.live_) {
+            return true;
+        }
+        flash_filesystem::StorageOptions opts;
+        opts.use_compression_ = r.compressed_;
+        return flash_filesystem::store_file_data(p, d, opts);
+    };
+
+    if (is_dat) {
+        return store(path, data, *rev) and
+               store(partner.c_str(), other_data, *other);
+    } else {
+        return store(partner.c_str(), other_data, *other) and
+               store(path, data, *rev);
+    }
+}
+
+
+
 void erase()
 {
     flash_filesystem::unlink_file(save_data_filename);

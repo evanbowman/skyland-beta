@@ -1629,6 +1629,44 @@ BINDING_TABLE({
           flash_filesystem::unlink_file(lisp::get_op0()->string().value());
           return L_NIL;
       }}},
+    {"file-revisions",
+     {SIG1(cons, string),
+      [](int argc) {
+          L_EXPECT_OP(0, string);
+
+          const int count = flash_filesystem::file_revisions(
+              lisp::get_op0()->string().value());
+
+          lisp::ListBuilder list;
+          for (int i = 0; i < count; ++i) {
+              auto path = lisp::get_op0()->string().value();
+              list.push_back(lisp::make_string(
+                  format<flash_filesystem::max_path + 8>(
+                      i == 0 ? "%;%" : "%;-%", path, i)
+                      .c_str()));
+          }
+          return list.result();
+      }}},
+    {"file-restore",
+     {SIG1(nil, string),
+      [](int argc) {
+          L_EXPECT_OP(0, string);
+          auto path = lisp::get_op0()->string().value();
+          if (auto rp = flash_filesystem::parse_revision_path(path)) {
+              return lisp::make_boolean(
+                  save::restore_revision(rp->path_.c_str(), rp->revision_));
+          }
+          return lisp::make_boolean(false);
+      }}},
+    {"file-deleted",
+     {SIG0(cons),
+      [](int argc) {
+          lisp::ListBuilder list;
+          flash_filesystem::walk_deleted([&list](const char* path) {
+              list.push_back(lisp::make_string(path));
+          });
+          return list.result();
+      }}},
     {"file-open",
      {SIG1(wrapped, string),
       [](int argc) {

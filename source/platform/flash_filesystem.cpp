@@ -791,6 +791,49 @@ int find_file(const char* path, Record& result)
 
 
 
+static int find_revision(const char* path, int revision, Record& result);
+
+
+
+Optional<RevisionPath> parse_revision_path(const char* path)
+{
+    const char* sep = nullptr;
+    for (auto p = path; *p not_eq '\0'; ++p) {
+        if (*p == ';') {
+            sep = p;
+        }
+    }
+
+    if (not sep or sep == path) {
+        return std::nullopt;
+    }
+
+    auto num = sep + 1;
+    int revision = 0;
+    if (str_eq(num, "0")) {
+        revision = 0;
+    } else if (*num == '-' and num[1] not_eq '\0') {
+        for (auto d = num + 1; *d not_eq '\0'; ++d) {
+            if (*d < '0' or *d > '9') {
+                return std::nullopt;
+            }
+            revision = revision * 10 + (*d - '0');
+        }
+    } else {
+        return std::nullopt;
+    }
+
+    RevisionPath result;
+    for (auto p = path; p not_eq sep; ++p) {
+        result.path_.push_back(*p);
+    }
+    result.revision_ = revision;
+
+    return result;
+}
+
+
+
 bool file_exists(const char* path)
 {
     if (not __path_cache_file_exists_maybe(path)) {
@@ -798,6 +841,11 @@ bool file_exists(const char* path)
     }
 
     Record r;
+
+    if (auto rp = parse_revision_path(path)) {
+        return find_revision(rp->path_.c_str(), rp->revision_, r) not_eq -1;
+    }
+
     return find_file(path, r) not_eq -1;
 }
 
@@ -997,7 +1045,15 @@ bool store_file_data(const char* path,
                      Vector<char>& file_data,
                      const StorageOptions& opts)
 {
-    if (is_path_bad(path)) {
+    // NOTE: ';' is reserved for naming revisions, see parse_revision_path(). We
+    // don't reject it in is_path_bad(), as initialize() would delete any
+    // existing files with such names.
+    bool reserved_char = false;
+    for (auto p = path; *p not_eq '\0'; ++p) {
+        reserved_char = reserved_char or *p == ';';
+    }
+
+    if (is_path_bad(path) or reserved_char) {
         info(format("invalid file name! %", path));
         return false;
     }
@@ -1167,19 +1223,8 @@ u32 file_size(const char* path)
 
 
 
-u32 read_file_data(const char* path, Vector<char>& output)
+static u32 read_record_data(int offset, const Record& r, Vector<char>& output)
 {
-    if (not __path_cache_file_exists_maybe(path)) {
-        return 0;
-    }
-
-    Record r;
-
-    auto offset = find_file(path, r);
-    if (offset == -1) {
-        return 0;
-    }
-
     offset += sizeof r;
     offset += r.file_info_.name_length_;
 
@@ -1207,6 +1252,28 @@ u32 read_file_data(const char* path, Vector<char>& output)
 
 
 
+u32 read_file_data(const char* path, Vector<char>& output)
+{
+    if (not __path_cache_file_exists_maybe(path)) {
+        return 0;
+    }
+
+    if (auto rp = parse_revision_path(path)) {
+        return read_file_revision(rp->path_.c_str(), rp->revision_, output);
+    }
+
+    Record r;
+
+    auto offset = find_file(path, r);
+    if (offset == -1) {
+        return 0;
+    }
+
+    return read_record_data(offset, r, output);
+}
+
+
+
 bool copy_file(const char* from_path, const char* to_path)
 {
     Vector<char> contents;
@@ -1227,6 +1294,139 @@ bool move_file(const char* from_path, const char* to_path)
     }
 
     return false;
+}
+
+
+
+template <typename F> static void scan_records(u32 offset, F&& callback)
+{
+    while (offset < end_offset) {
+        Record r;
+        PLATFORM.read_save_data(&r, sizeof r, offset);
+
+        if (r.file_info_.name_length_ == 0xff or
+            r.file_info_.name_length_ > FS_MAX_PATH) {
+            break;
+        }
+
+        char name[FS_MAX_PATH + 1];
+        PLATFORM.read_save_data(name, r.file_info_.name_length_, offset + sizeof r);
+        name[r.file_info_.name_length_] = '\0';
+
+        callback(offset, r, name);
+
+        offset += r.full_size();
+    }
+}
+
+
+
+static u32 log_begin()
+{
+    return start_offset + sizeof(Root);
+}
+
+
+
+void walk_revisions(const char* path, RevisionCallback callback)
+{
+    int index = file_revisions(path) - 1;
+
+    scan_records(log_begin(), [&](u32 off, Record& r, const char* name) {
+        if (str_eq(name, path)) {
+            RevisionInfo info;
+            info.index_ = index--;
+            info.log_position_ = off;
+            info.size_ = r.file_info_.data_length_.get();
+            info.live_ = r.invalidate_.get() == Record::InvalidateStatus::valid;
+            info.compressed_ =
+                r.file_info_.flags_[0] & Record::FileInfo::Flags0::compressed;
+            callback(info);
+        }
+    });
+}
+
+
+
+static int find_revision(const char* path, int revision, Record& result)
+{
+    int skip = file_revisions(path) - 1 - revision;
+    if (revision < 0 or skip < 0) {
+        return -1;
+    }
+
+    int found = -1;
+    scan_records(log_begin(), [&](u32 off, Record& r, const char* name) {
+        if (found == -1 and str_eq(name, path) and skip-- == 0) {
+            found = off;
+            result = r;
+        }
+    });
+
+    return found;
+}
+
+
+
+u32 read_file_revision(const char* path, int revision, Vector<char>& output)
+{
+    Record r;
+    auto off = find_revision(path, revision, r);
+    if (off == -1) {
+        return 0;
+    }
+
+    return read_record_data(off, r, output);
+}
+
+
+
+bool restore_file_revision(const char* path, int revision)
+{
+    Record r;
+    auto off = find_revision(path, revision, r);
+    if (off == -1) {
+        return false;
+    }
+
+    if (r.invalidate_.get() == Record::InvalidateStatus::valid) {
+        return true;
+    }
+
+    Vector<char> data;
+    read_record_data(off, r, data);
+
+    StorageOptions opts;
+    opts.use_compression_ =
+        r.file_info_.flags_[0] & Record::FileInfo::Flags0::compressed;
+
+    return store_file_data(path, data, opts);
+}
+
+
+
+void walk_deleted(Function<8 * sizeof(void*), void(const char*)> callback)
+{
+    scan_records(log_begin(), [&](u32 off, Record& r, const char* name) {
+        if (r.invalidate_.get() == Record::InvalidateStatus::valid) {
+            return;
+        }
+
+        Record live;
+        if (find_file(name, live) not_eq -1) {
+            return;
+        }
+
+        // Report each deleted file once, at its newest record.
+        bool newer = false;
+        scan_records(off + r.full_size(), [&](u32, Record&, const char* n) {
+            newer = newer or str_eq(n, name);
+        });
+
+        if (not newer) {
+            callback(name);
+        }
+    });
 }
 
 
@@ -1682,6 +1882,224 @@ bool overwrite_power_loss()
 
 
 
+static Vector<char> filled(int count, char c)
+{
+    Vector<char> result;
+    for (int i = 0; i < count; ++i) {
+        result.push_back(c);
+    }
+    return result;
+}
+
+
+
+static bool revision_eq(const char* path, int revision, Vector<char>& expected)
+{
+    Vector<char> data;
+    read_file_revision(path, revision, data);
+
+    if (data.size() not_eq expected.size()) {
+        return false;
+    }
+
+    for (u32 i = 0; i < data.size(); ++i) {
+        if (data[i] not_eq expected[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+
+bool revisions()
+{
+    const char* path = "/save/rev.dat";
+
+    auto v1 = filled(10, 'a');
+    auto v2 = filled(21, 'b');
+    auto v3 = filled(200, 'c');
+
+    {
+        reset();
+        Platform pfrm(".regr_input", ".regr_rev");
+        initialize({.offset_ = 8});
+
+        store_file_data(path, v1);
+        store_file_data(path, v2);
+        store_file_data(path, v3, {.use_compression_ = true});
+
+        Vector<RevisionInfo> revs;
+        walk_revisions(path, [&](const RevisionInfo& r) { revs.push_back(r); });
+
+        if (revs.size() not_eq 3 or revs[0].index_ not_eq 2 or
+            revs[1].index_ not_eq 1 or revs[2].index_ not_eq 0 or
+            revs[0].live_ or revs[1].live_ or not revs[2].live_ or
+            not(revs[0].log_position_ < revs[1].log_position_ and
+                revs[1].log_position_ < revs[2].log_position_)) {
+            std::cerr << "unexpected revision list" << std::endl;
+            return false;
+        }
+
+        const u32 compressed_size = revs[2].size_;
+        if (compressed_size >= v3.size()) {
+            std::cerr << "expected compressed revision" << std::endl;
+            return false;
+        }
+
+        if (not revision_eq(path, 0, v3) or not revision_eq(path, 1, v2) or
+            not revision_eq(path, 2, v1)) {
+            std::cerr << "revision contents mismatch" << std::endl;
+            return false;
+        }
+
+        Vector<char> none;
+        if (read_file_revision(path, 3, none) or
+            read_file_revision(path, -1, none)) {
+            std::cerr << "read nonexistent revision" << std::endl;
+            return false;
+        }
+
+        if (not restore_file_revision(path, 2) or
+            not file_contents_eq(path, v1) or file_revisions(path) not_eq 4 or
+            not revision_eq(path, 1, v3)) {
+            std::cerr << "restore failed" << std::endl;
+            return false;
+        }
+
+        if (not restore_file_revision(path, 1) or
+            not file_contents_eq(path, v3)) {
+            std::cerr << "restore of compressed revision failed" << std::endl;
+            return false;
+        }
+        bool size_ok = false;
+        walk_revisions(path, [&](const RevisionInfo& r) {
+            if (r.index_ == 0) {
+                size_ok = r.size_ == compressed_size;
+            }
+        });
+        if (not size_ok) {
+            std::cerr << "restored revision lost compression" << std::endl;
+            return false;
+        }
+    }
+
+    reset();
+    Platform pfrm(".regr_rev", ".regr_rev2");
+    initialize({.offset_ = 8});
+
+    if (not file_contents_eq(path, v3) or file_revisions(path) not_eq 5 or
+        not revision_eq(path, 1, v1) or not revision_eq(path, 3, v2) or
+        not revision_eq(path, 4, v1)) {
+        std::cerr << "revisions did not persist" << std::endl;
+        return false;
+    }
+
+    return Platform::bad_writes_ == 0;
+}
+
+
+
+bool undelete()
+{
+    const char* path = "/save/gone.dat";
+
+    auto v1 = filled(30, 'x');
+    auto v2 = filled(40, 'y');
+
+    reset();
+    Platform pfrm(".regr_input", ".regr_undelete");
+    initialize({.offset_ = 8});
+
+    store_file_data(path, v1);
+    store_file_data(path, v2);
+    unlink_file(path);
+
+    if (file_exists(path)) {
+        return false;
+    }
+
+    int reported = 0;
+    bool reported_live_file = false;
+    walk_deleted([&](const char* name) {
+        if (str_eq(name, path)) {
+            ++reported;
+        }
+        reported_live_file = reported_live_file or file_exists(name);
+    });
+
+    if (reported not_eq 1 or reported_live_file) {
+        std::cerr << "walk_deleted reported " << reported << " copies"
+                  << (reported_live_file ? ", and a live file" : "")
+                  << std::endl;
+        return false;
+    }
+
+    if (not restore_file_revision(path, 0) or not file_contents_eq(path, v2)) {
+        std::cerr << "undelete failed" << std::endl;
+        return false;
+    }
+
+    bool still_reported = false;
+    walk_deleted([&](const char* name) {
+        still_reported = still_reported or str_eq(name, path);
+    });
+
+    return not still_reported and Platform::bad_writes_ == 0;
+}
+
+
+
+bool revision_paths()
+{
+    auto rp = parse_revision_path("/save/a.lisp;-12");
+    if (not rp or not str_eq(rp->path_.c_str(), "/save/a.lisp") or
+        rp->revision_ not_eq 12) {
+        return false;
+    }
+
+    rp = parse_revision_path("/save/a.lisp;0");
+    if (not rp or rp->revision_ not_eq 0) {
+        return false;
+    }
+
+    for (auto bad : {"/save/a.lisp", "/save/a.lisp;", "/save/a.lisp;-",
+                     "/save/a.lisp;3", "/save/a.lisp;-1x", ";-1"}) {
+        if (parse_revision_path(bad)) {
+            std::cerr << "parsed " << bad << std::endl;
+            return false;
+        }
+    }
+
+    reset();
+    Platform pfrm(".regr_input", ".regr_revpath");
+    initialize({.offset_ = 8});
+
+    auto v1 = filled(12, 'p');
+    auto v2 = filled(14, 'q');
+    store_file_data("/save/rp.dat", v1);
+    store_file_data("/save/rp.dat", v2);
+
+    if (not file_contents_eq("/save/rp.dat;-1", v1) or
+        not file_contents_eq("/save/rp.dat;0", v2) or
+        not file_exists("/save/rp.dat;-1") or
+        file_exists("/save/rp.dat;-2")) {
+        std::cerr << "revision path reads failed" << std::endl;
+        return false;
+    }
+
+    if (store_file_data("/save/rp.dat;-1", v1) or
+        store_file_data("/save/x;y.dat", v1)) {
+        std::cerr << "stored a path containing ';'" << std::endl;
+        return false;
+    }
+
+    return file_revisions("/save/rp.dat") == 2;
+}
+
+
+
 void regression()
 {
     int pass_count = 0;
@@ -1706,6 +2124,9 @@ void regression()
     TEST_CASE(compaction);
     TEST_CASE(write_triggered_compaction);
     TEST_CASE(overwrite_power_loss);
+    TEST_CASE(revisions);
+    TEST_CASE(undelete);
+    TEST_CASE(revision_paths);
 
     puts("");
     std::cout << pass_count << " tests passed" << std::endl;

@@ -52,7 +52,8 @@ ScenePtr RegressionModule::update(Time delta)
         PLATFORM.screen().display();
 
         PLATFORM.walk_filesystem([](const char* path, u32 size) {
-            if (starts_with("/scripts/data/sounds/", StringBuffer<128>(path))) {
+            StringBuffer<128> path_buf(path);
+            if (starts_with("/scripts/data/sounds/", path_buf)) {
                 while (*path not_eq '\0') {
                     ++path;
                 }

@@ -297,6 +297,13 @@ const char* starts_with(const char* match, const StringBuffer<Capacity>& buffer)
 
 
 
+// The result points into the buffer, so it must outlive the call.
+template <u32 Capacity>
+const char* starts_with(const char* match,
+                        const StringBuffer<Capacity>&& buffer) = delete;
+
+
+
 template <u32 Capacity, u32 MatchCapacity>
 bool ends_with(const StringBuffer<MatchCapacity>& match,
                const StringBuffer<Capacity>& buffer)
@@ -309,15 +316,15 @@ bool ends_with(const StringBuffer<MatchCapacity>& match,
         return false;
     }
 
-    auto it1 = buffer.end() - 1;
-    auto it2 = match.end() - 1;
+    auto it1 = buffer.end();
+    auto it2 = match.end();
     while (it2 not_eq match.begin()) {
+        --it1;
+        --it2;
+
         if (*it1 not_eq *it2) {
             return false;
         }
-
-        --it1;
-        --it2;
     }
 
     return true;

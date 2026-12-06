@@ -211,8 +211,8 @@ void walk(Function<8 * sizeof(void*), void(const char*, u32)> callback);
 template <typename F> void walk_directory(const char* directory, F callback)
 {
     walk([callback, directory](const char* path, u32 size) {
-        auto remainder =
-            starts_with(directory, StringBuffer<FS_MAX_PATH>(path));
+        StringBuffer<FS_MAX_PATH> path_buf(path);
+        auto remainder = starts_with(directory, path_buf);
         if (remainder) {
             callback(remainder, size);
         }
@@ -230,6 +230,53 @@ bool file_exists(const char* path);
 
 
 int file_revisions(const char* path);
+
+
+
+struct RevisionInfo
+{
+    // Zero is the newest revision.
+    int index_;
+
+    // Changes after any write. Useful for pairing revisions of files that are
+    // written together.
+    u32 log_position_;
+
+    // Before decompression.
+    u32 size_;
+
+    bool live_;
+    bool compressed_;
+};
+
+
+
+using RevisionCallback = Function<8 * sizeof(void*), void(const RevisionInfo&)>;
+
+
+
+// Old revisions only survive until the next compaction.
+void walk_revisions(const char* path, RevisionCallback callback);
+u32 read_file_revision(const char* path, int revision, Vector<char>& output);
+bool restore_file_revision(const char* path, int revision);
+
+
+
+// Old revisions can also be read through read_file_data() and file_exists(),
+// with paths like "/save/adventure.lisp;-2". ";0" is the newest revision,
+// ";-1" the one before it, and so on.
+struct RevisionPath
+{
+    StringBuffer<max_path> path_;
+    int revision_;
+};
+
+Optional<RevisionPath> parse_revision_path(const char* path);
+
+
+
+// Files with no live copy, but with old revisions still in the log.
+void walk_deleted(Function<8 * sizeof(void*), void(const char*)> callback);
 
 
 
