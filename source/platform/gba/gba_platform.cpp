@@ -3901,6 +3901,14 @@ bool Platform::read_save_data(void* buffer, u32 data_length, u32 offset)
 
 
 
+bool Platform::save_media_wears()
+{
+    // NOTE: bootleg carts back their sram with flash.
+    return get_gflag(GlobalFlag::save_using_flash) or bootleg_flash_type;
+}
+
+
+
 void Platform::erase_save_sector()
 {
     if (not get_gflag(GlobalFlag::save_using_flash)) {

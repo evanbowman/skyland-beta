@@ -378,6 +378,9 @@ public:
 
     int save_capacity();
 
+    // True for flash, which supports a limited number of erase cycles.
+    bool save_media_wears();
+
     void erase_save_sector();
 
 

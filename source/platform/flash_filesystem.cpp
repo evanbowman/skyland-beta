@@ -26,6 +26,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <map>
 
 
 
@@ -143,6 +144,14 @@ public:
     int save_capacity()
     {
         return data_.size();
+    }
+
+
+    static inline bool save_media_wears_ = true;
+
+    bool save_media_wears()
+    {
+        return save_media_wears_;
     }
 
 
@@ -462,7 +471,7 @@ static void init_root(Root& root)
 
 
 
-static void compact();
+static void compact(u32 reserve = 0);
 
 
 
@@ -895,17 +904,130 @@ void unlink_file(const char* path)
 
 
 
+template <typename F> static void scan_records(u32 offset, F&& callback)
+{
+    while (offset < end_offset) {
+        Record r;
+        PLATFORM.read_save_data(&r, sizeof r, offset);
+
+        if (r.file_info_.name_length_ == 0xff or
+            r.file_info_.name_length_ > FS_MAX_PATH) {
+            break;
+        }
+
+        char name[FS_MAX_PATH + 1];
+        PLATFORM.read_save_data(name, r.file_info_.name_length_, offset + sizeof r);
+        name[r.file_info_.name_length_] = '\0';
+
+        callback(offset, r, name);
+
+        offset += r.full_size();
+    }
+}
+
+
+
+static u32 log_begin()
+{
+    return start_offset + sizeof(Root);
+}
+
+
+
+static u32 path_hash(const char* path)
+{
+    u32 hash = 2166136261u;
+    for (; *path not_eq '\0'; ++path) {
+        hash = (hash ^ (u8)*path) * 16777619u;
+    }
+    return hash;
+}
+
+
+
+// On save media without limited erase cycles, compaction keeps up to this many
+// dead records of each file, so that old revisions survive. Retained revisions
+// use at most half of the free space, so that compaction doesn't run on nearly
+// every write.
+static constexpr int retained_revisions = 3;
+
+
+
 // Ok, now we need to copy every non-dead chunk in the filesystem into ram,
-// erase the flash sector, and write it back...
-static void compact()
+// erase the flash sector, and write it back... The reserve parameter is space
+// that must remain free afterwards, which retained revisions may not use.
+static void compact(u32 reserve)
 {
     info("flash fs start compaction...");
 
-    Vector<char> data;
+    struct DeadCount
+    {
+        u32 hash_;
+        u16 total_;
+        u16 seen_;
+    };
+    Vector<DeadCount> dead;
 
-    // FIXME: do not hard-code this size. file breaks should be some sort of
-    // list?
-    Buffer<u32, 100, false> breaks;
+    auto dead_count = [&dead](const char* name) -> DeadCount* {
+        auto hash = path_hash(name);
+        for (auto& d : dead) {
+            if (d.hash_ == hash) {
+                return &d;
+            }
+        }
+        return nullptr;
+    };
+
+    // Dead records with a rank (counting from the newest dead record of their
+    // file) up to keep_rank survive compaction.
+    int keep_rank = 0;
+
+    if (not PLATFORM.save_media_wears()) {
+        u32 live_bytes = 0;
+        scan_records(log_begin(), [&](u32, Record& r, const char* name) {
+            if (r.invalidate_.get() == Record::InvalidateStatus::valid) {
+                live_bytes += r.full_size();
+            } else if (auto d = dead_count(name)) {
+                ++d->total_;
+            } else {
+                dead.push_back({path_hash(name), 1, 0});
+            }
+        });
+
+        u32 rank_bytes[retained_revisions] = {};
+        scan_records(log_begin(), [&](u32, Record& r, const char* name) {
+            if (r.invalidate_.get() not_eq Record::InvalidateStatus::valid) {
+                auto d = dead_count(name);
+                int rank = d->total_ - d->seen_++;
+                if (rank <= retained_revisions) {
+                    rank_bytes[rank - 1] += r.full_size();
+                }
+            }
+        });
+        for (auto& d : dead) {
+            d.seen_ = 0;
+        }
+
+        int free = (int)disk_capacity - (int)(log_begin() + live_bytes);
+        int budget = free / 2;
+        int fit = free - (int)(reserve + sizeof(Record)) - 1;
+        if (fit < budget) {
+            budget = fit;
+        }
+
+        int total = 0;
+        for (int i = 0; i < retained_revisions; ++i) {
+            total += rank_bytes[i];
+            if (total > budget) {
+                break;
+            }
+            keep_rank = i + 1;
+        }
+    }
+
+    u32 retained_bytes = 0;
+
+    Vector<char> data;
 
     auto offset = start_offset;
     offset += sizeof(Root);
@@ -926,14 +1048,20 @@ static void compact()
 
         PLATFORM.read_save_data(&file_name, r.file_info_.name_length_, offset);
 
-        if (r.invalidate_.get() == Record::InvalidateStatus::valid) {
+        const bool live =
+            r.invalidate_.get() == Record::InvalidateStatus::valid;
 
-            r.invalidate_.set(Record::InvalidateStatus::invalid);
-            static_assert(sizeof(Record) == sizeof(Record::FileInfo) + 2);
-            // NOTE: we don't want to ever write the first byte in the record,
-            // as we use this byte for invalidating entries. Keep track of the
-            // positions to avoid writing back after the erase operation.
-            breaks.push_back(data.size());
+        bool retain = false;
+        if (not live and keep_rank) {
+            if (auto d = dead_count(file_name)) {
+                retain = d->total_ - d->seen_++ <= keep_rank;
+            }
+        }
+
+        if (live or retain) {
+            if (retain) {
+                retained_bytes += r.full_size();
+            }
             for (u32 i = 0; i < sizeof r; ++i) {
                 data.push_back(((u8*)&r)[i]);
             }
@@ -953,10 +1081,14 @@ static void compact()
 
     PLATFORM.erase_save_sector();
 
+    // The root goes first, and each record's name length last, so that a power
+    // loss during write-back leaves a valid log of the records written so far.
+    // The next boot sees non-0xff bytes past the end of the log and compacts
+    // away anything partially written.
+    Root root;
+    init_root(root);
 
-    const auto start_align = start_offset + sizeof(Root);
-
-    u32 write_offset = start_align;
+    u32 write_offset = log_begin();
     Buffer<u8, 64> buffer;
 
     auto flush = [&] {
@@ -968,32 +1100,47 @@ static void compact()
         buffer.clear();
     };
 
+    auto write_field = [&](const Record& r, u32 record_offset, u32 field) {
+        PLATFORM.write_save_data((u8*)&r + field, 2, record_offset + field);
+    };
 
-    for (u32 i = 0; i < data.size(); ++i) {
-        if (i == breaks[0]) {
-            flush();
-            // Bump the write offset past the invalid designator bytes in the
-            // record header.
-            write_offset += 2;
-            breaks.erase(breaks.begin());
-            ++i; // Skip the next byte too.
-            static_assert(sizeof(Record) == sizeof(Record::FileInfo) + 2);
-        } else {
-            auto val = data[i];
+    static_assert(sizeof(Record) == 8 and
+                  offsetof(Record::FileInfo, name_length_) == 3 and
+                  offsetof(Record::FileInfo, data_length_) == 4);
+
+    u32 pos = 0;
+    while (pos < data.size()) {
+        Record r;
+        for (u32 i = 0; i < sizeof r; ++i) {
+            ((u8*)&r)[i] = data[pos + i];
+        }
+
+        const u32 record_offset = write_offset;
+        write_offset += sizeof r;
+
+        const u32 end = pos + r.full_size();
+        for (u32 i = pos + sizeof r; i < end; ++i) {
             if (buffer.full()) {
                 flush();
             }
-            buffer.push_back(val);
+            buffer.push_back(data[i]);
         }
+        flush();
+
+        write_field(r, record_offset, 2); // crc, flags_[0]
+        write_field(r, record_offset, 6); // data_length_
+        if (r.invalidate_.get() not_eq Record::InvalidateStatus::valid) {
+            // A retained revision. Live records leave this unwritten, as a
+            // later invalidation needs to write it.
+            write_field(r, record_offset, 0);
+        }
+        write_field(r, record_offset, 4); // flags_[1], name_length_
+
+        pos = end;
     }
 
-    flush();
-
     end_offset = write_offset;
-    gap_space = 0;
-
-    Root root;
-    init_root(root);
+    gap_space = retained_bytes;
 
     info("flash fs completed compaction!");
 }
@@ -1103,12 +1250,12 @@ bool store_file_data(const char* path,
         if (avail_space + gap_space > required_space) {
             // The existing copy survives compaction, so the overwrite below
             // stays safe against power loss.
-            compact();
+            compact(required_space);
         } else if (avail_space + gap_space + existing_size > required_space) {
             // Only fits if we reclaim the existing copy's space, so this case
             // isn't safe against power loss.
             unlink_file(path);
-            compact();
+            compact(required_space);
         } else {
             // NOTE: don't unlink the existing file, we don't have enough space
             // to store the replacement.
@@ -1294,36 +1441,6 @@ bool move_file(const char* from_path, const char* to_path)
     }
 
     return false;
-}
-
-
-
-template <typename F> static void scan_records(u32 offset, F&& callback)
-{
-    while (offset < end_offset) {
-        Record r;
-        PLATFORM.read_save_data(&r, sizeof r, offset);
-
-        if (r.file_info_.name_length_ == 0xff or
-            r.file_info_.name_length_ > FS_MAX_PATH) {
-            break;
-        }
-
-        char name[FS_MAX_PATH + 1];
-        PLATFORM.read_save_data(name, r.file_info_.name_length_, offset + sizeof r);
-        name[r.file_info_.name_length_] = '\0';
-
-        callback(offset, r, name);
-
-        offset += r.full_size();
-    }
-}
-
-
-
-static u32 log_begin()
-{
-    return start_offset + sizeof(Root);
 }
 
 
@@ -1583,7 +1700,7 @@ bool persistence()
 
 bool compaction()
 {
-    Buffer<std::pair<StringBuffer<68>, Vector<char>>, 9> files;
+    Buffer<std::pair<StringBuffer<68>, Vector<char>>, 64> files;
     u32 expected_end = 0;
 
     {
@@ -1660,7 +1777,7 @@ bool compaction()
 
 bool write_triggered_compaction()
 {
-    Buffer<std::pair<StringBuffer<68>, Vector<char>>, 9> files;
+    Buffer<std::pair<StringBuffer<68>, Vector<char>>, 64> files;
     u32 expected_end = 0;
     u32 expected_gap = 0;
 
@@ -2100,6 +2217,186 @@ bool revision_paths()
 
 
 
+bool retained_revisions_test()
+{
+    const char* path = "/save/kept.dat";
+    const char* gone = "/save/kept_gone.dat";
+
+    Vector<char> versions[5] = {filled(20, 'a'),
+                                filled(21, 'b'),
+                                filled(22, 'c'),
+                                filled(23, 'd'),
+                                filled(24, 'e')};
+
+    Platform::save_media_wears_ = false;
+
+    {
+        reset();
+        Platform pfrm(".regr_input", ".regr_kept");
+        initialize({.offset_ = 8});
+
+        for (auto& v : versions) {
+            store_file_data(path, v);
+        }
+        store_file_data(gone, versions[0]);
+        store_file_data(gone, versions[1]);
+        unlink_file(gone);
+
+        compact();
+
+        if (file_revisions(path) not_eq 4 or
+            not file_contents_eq(path, versions[4]) or
+            not revision_eq(path, 1, versions[3]) or
+            not revision_eq(path, 2, versions[2]) or
+            not revision_eq(path, 3, versions[1])) {
+            std::cerr << "revisions not retained" << std::endl;
+            return false;
+        }
+
+        if (file_revisions(gone) not_eq 2 or
+            not revision_eq(gone, 0, versions[1])) {
+            std::cerr << "deleted file not retained" << std::endl;
+            return false;
+        }
+
+        if (end_offset not_eq expected_compacted_end() + gap_space or
+            gap_space == 0) {
+            std::cerr << "bad gap accounting" << std::endl;
+            return false;
+        }
+
+        // Writes past the retention budget must still find space.
+        auto big = filled(1000, 'z');
+        bool compacted = false;
+        for (int i = 0; i < 1000 and not compacted; ++i) {
+            auto prev_end = end_offset;
+            if (not store_file_data("/save/big.dat", big)) {
+                std::cerr << "store failed" << std::endl;
+                return false;
+            }
+            compacted = end_offset < prev_end;
+        }
+
+        // The store after compaction leaves one more dead copy of big.dat.
+        int free = (int)disk_capacity - (int)expected_compacted_end();
+        if (not compacted or (int)gap_space > free / 2 + 1100) {
+            std::cerr << "retention exceeded budget" << std::endl;
+            return false;
+        }
+    }
+
+    reset();
+    Platform pfrm(".regr_kept", ".regr_kept2");
+    initialize({.offset_ = 8});
+
+    Platform::save_media_wears_ = true;
+
+    if (file_revisions(path) < 2 or not file_contents_eq(path, versions[4])) {
+        std::cerr << "retained revisions did not persist" << std::endl;
+        return false;
+    }
+
+    return Platform::bad_writes_ == 0;
+}
+
+
+
+using Snapshot = std::map<std::string, std::vector<char>>;
+
+static Snapshot snapshot()
+{
+    Snapshot result;
+    Vector<StringBuffer<FS_MAX_PATH>> names;
+    walk([&](const char* name, u32) { names.push_back(name); });
+    for (auto& name : names) {
+        Vector<char> data;
+        read_file_data(name.c_str(), data);
+        auto& out = result[name.c_str()];
+        for (char c : data) {
+            out.push_back(c);
+        }
+    }
+    return result;
+}
+
+
+
+bool compaction_power_loss()
+{
+    for (bool wears : {true, false}) {
+        Platform::save_media_wears_ = wears;
+
+        Snapshot before;
+        {
+            reset();
+            Platform pfrm(".regr_input", ".regr_cbase");
+            initialize({.offset_ = 8});
+            for (int i = 0; i < 6; ++i) {
+                StringBuffer<32> path("/cut/");
+                path += stringify(i);
+                auto v1 = filled(30 + i * 7, 'a' + i);
+                auto v2 = filled(50 + i * 3, 'A' + i);
+                store_file_data(path.c_str(), v1);
+                store_file_data(path.c_str(), v2);
+            }
+            before = snapshot();
+        }
+
+        u32 prev_count = 0;
+        for (int cut = 0;; ++cut) {
+            bool lost_power = false;
+            {
+                reset();
+                Platform pfrm(".regr_cbase", ".regr_ccut");
+                initialize({.offset_ = 8});
+                Platform::writes_until_power_loss_ = cut;
+                try {
+                    compact();
+                } catch (Platform::PowerLoss&) {
+                    lost_power = true;
+                }
+                Platform::writes_until_power_loss_ = -1;
+            }
+
+            reset();
+            Platform pfrm(".regr_ccut", ".regr_ccut2");
+            initialize({.offset_ = 8});
+            auto after = snapshot();
+
+            for (auto& [name, contents] : after) {
+                auto found = before.find(name);
+                if (found == before.end() or found->second not_eq contents) {
+                    std::cerr << "corrupt file " << name << " after cut "
+                              << cut << std::endl;
+                    return false;
+                }
+            }
+
+            if (after.size() < prev_count) {
+                std::cerr << "files lost by a later cut " << cut << std::endl;
+                return false;
+            }
+
+            if (not lost_power) {
+                // At most the record being written at the cut is lost.
+                if (after.size() not_eq before.size() or
+                    prev_count + 1 < before.size()) {
+                    std::cerr << "files missing after compaction" << std::endl;
+                    return false;
+                }
+                break;
+            }
+            prev_count = after.size();
+        }
+    }
+
+    Platform::save_media_wears_ = true;
+
+    return Platform::bad_writes_ == 0;
+}
+
+
+
 void regression()
 {
     int pass_count = 0;
@@ -2127,6 +2424,8 @@ void regression()
     TEST_CASE(revisions);
     TEST_CASE(undelete);
     TEST_CASE(revision_paths);
+    TEST_CASE(retained_revisions_test);
+    TEST_CASE(compaction_power_loss);
 
     puts("");
     std::cout << pass_count << " tests passed" << std::endl;

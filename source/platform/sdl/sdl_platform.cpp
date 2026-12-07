@@ -2107,6 +2107,13 @@ int Platform::save_capacity()
 
 
 
+bool Platform::save_media_wears()
+{
+    return false;
+}
+
+
+
 void Platform::erase_save_sector()
 {
     memset(save_buffer, 0xff, sizeof save_buffer);
