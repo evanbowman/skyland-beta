@@ -382,6 +382,25 @@ struct Record
 
 
 static u32 disk_capacity = 0;
+
+
+
+// Reading in blocks avoids the per-call overhead of read_save_data(), which
+// on 128kb flash chips includes a bank switch command.
+template <typename F>
+static void read_bytes(u32 offset, u32 length, F&& callback)
+{
+    u8 block[64];
+    while (length) {
+        const u32 count = length < sizeof block ? length : sizeof block;
+        PLATFORM.read_save_data(block, count, offset);
+        for (u32 i = 0; i < count; ++i) {
+            callback(block[i]);
+        }
+        offset += count;
+        length -= count;
+    }
+}
 static u32 start_offset = 0;
 static u32 end_offset = 0;
 static u32 gap_space = 0;
@@ -599,14 +618,9 @@ InitStatus initialize(const InitConfig& conf)
         }
 
         u8 crc8 = 0;
-        int read_size = r.file_info_.data_length_.get();
-
-        for (int i = 0; i < read_size; ++i) {
-            u8 val;
-            const u32 off = i + offset + (sizeof r) + r.file_info_.name_length_;
-            PLATFORM.read_save_data(&val, 1, off);
-            crc8 = crc8_table[((u8)val) ^ crc8];
-        }
+        read_bytes(offset + sizeof r + r.file_info_.name_length_,
+                   r.file_info_.data_length_.get(),
+                   [&crc8](u8 val) { crc8 = crc8_table[val ^ crc8]; });
 
         if (crc8 not_eq r.file_info_.crc_) {
             // A record has an invalid crc. We'll try to reformat the filesystem
@@ -635,14 +649,15 @@ InitStatus initialize(const InitConfig& conf)
     // somehow, by, idk, cosmic radiation or something. A successive write to an
     // address in some flash controllers will brick the system, so we want to
     // erase and rewrite the sector in this case.
-    for (int i = end_offset; i < (int)disk_capacity; ++i) {
-        u8 val = 0;
-        PLATFORM.read_save_data(&val, 1, i);
-        if (val not_eq 0xff) {
-            info("trailing bits unexpectedly flipped!?");
-            reformat = true;
-            break;
-        }
+    bool flipped = false;
+    if (end_offset < disk_capacity) {
+        read_bytes(end_offset, disk_capacity - end_offset, [&flipped](u8 val) {
+            flipped = flipped or val not_eq 0xff;
+        });
+    }
+    if (flipped) {
+        info("trailing bits unexpectedly flipped!?");
+        reformat = true;
     }
     if (reformat) {
         compact();
@@ -1069,11 +1084,10 @@ static void compact(u32 reserve)
                 data.push_back(file_name[i]);
             }
             offset += r.file_info_.name_length_;
-            for (u32 i = 0; i < r.file_info_.data_length_.get(); ++i) {
-                u8 val;
-                PLATFORM.read_save_data(&val, 1, offset++);
+            read_bytes(offset, r.file_info_.data_length_.get(), [&data](u8 val) {
                 data.push_back(val);
-            }
+            });
+            offset += r.file_info_.data_length_.get();
         } else {
             offset += r.appended_size();
         }
@@ -1108,22 +1122,23 @@ static void compact(u32 reserve)
                   offsetof(Record::FileInfo, name_length_) == 3 and
                   offsetof(Record::FileInfo, data_length_) == 4);
 
-    u32 pos = 0;
-    while (pos < data.size()) {
+    // NOTE: Vector::operator[] walks the chunk list from the start, so iterate.
+    auto it = data.begin();
+    const auto data_end = data.end();
+    while (it not_eq data_end) {
         Record r;
-        for (u32 i = 0; i < sizeof r; ++i) {
-            ((u8*)&r)[i] = data[pos + i];
+        for (u32 i = 0; i < sizeof r; ++i, ++it) {
+            ((u8*)&r)[i] = *it;
         }
 
         const u32 record_offset = write_offset;
         write_offset += sizeof r;
 
-        const u32 end = pos + r.full_size();
-        for (u32 i = pos + sizeof r; i < end; ++i) {
+        for (u32 i = 0; i < r.appended_size(); ++i, ++it) {
             if (buffer.full()) {
                 flush();
             }
-            buffer.push_back(data[i]);
+            buffer.push_back(*it);
         }
         flush();
 
@@ -1135,8 +1150,6 @@ static void compact(u32 reserve)
             write_field(r, record_offset, 0);
         }
         write_field(r, record_offset, 4); // flags_[1], name_length_
-
-        pos = end;
     }
 
     end_offset = write_offset;
@@ -1375,11 +1388,9 @@ static u32 read_record_data(int offset, const Record& r, Vector<char>& output)
     offset += sizeof r;
     offset += r.file_info_.name_length_;
 
-    for (int i = 0; i < r.file_info_.data_length_.get(); ++i) {
-        char val;
-        PLATFORM.read_save_data(&val, 1, offset++);
+    read_bytes(offset, r.file_info_.data_length_.get(), [&output](u8 val) {
         output.push_back(val);
-    }
+    });
 
     if (r.file_info_.flags_[0] & Record::FileInfo::Flags0::has_end_padding) {
         output.pop_back();
