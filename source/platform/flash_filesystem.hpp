@@ -275,8 +275,9 @@ Optional<RevisionPath> parse_revision_path(const char* path);
 
 
 
-// Files with no live copy, but with old revisions still in the log.
-void walk_deleted(Function<8 * sizeof(void*), void(const char*)> callback);
+// Files with no live copy, but with old revisions still in the log. Size is the
+// stored size of the newest revision.
+void walk_deleted(Function<8 * sizeof(void*), void(const char*, u32)> callback);
 
 
 

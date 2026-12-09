@@ -293,14 +293,8 @@ void FileBrowserModule::repaint()
         if (in_revision_view()) {
             list_revisions();
         } else if (in_trash_view()) {
-            flash_filesystem::walk_deleted([&walk_fs](const char* path) {
-                u32 size = 0;
-                flash_filesystem::walk_revisions(
-                    path, [&size](const flash_filesystem::RevisionInfo& r) {
-                        if (r.index_ == 0) {
-                            size = r.size_;
-                        }
-                    });
+            flash_filesystem::walk_deleted([&walk_fs](const char* path,
+                                                      u32 size) {
                 StringBuffer<200> trash_path("/");
                 trash_path += trash_folder;
                 trash_path += path + 1;
@@ -474,6 +468,11 @@ StringBuffer<200> FileBrowserModule::untrash(const StringBuffer<200>& path)
 {
     StringBuffer<200> prefix("/");
     prefix += trash_folder;
+
+    // NOTE: starts_with() returns null when the prefix is the whole path.
+    if (path == prefix.c_str()) {
+        return "/";
+    }
 
     if (auto rest = starts_with(prefix.c_str(), path)) {
         StringBuffer<200> result("/");

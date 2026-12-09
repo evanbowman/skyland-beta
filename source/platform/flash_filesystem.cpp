@@ -1609,28 +1609,71 @@ bool restore_file_revision(const char* path, int revision)
 
 
 
-void walk_deleted(Function<8 * sizeof(void*), void(const char*)> callback)
+static void read_record_name(u32 offset, char (&name)[FS_MAX_PATH + 1])
 {
+    Record r;
+    PLATFORM.read_save_data(&r, sizeof r, offset);
+    PLATFORM.read_save_data(name, r.file_info_.name_length_, offset + sizeof r);
+    name[r.file_info_.name_length_] = '\0';
+}
+
+
+
+void walk_deleted(Function<8 * sizeof(void*), void(const char*, u32)> callback)
+{
+    struct File
+    {
+        u32 hash_;
+        u32 newest_;
+        u32 size_;
+        bool live_;
+    };
+    Vector<File> files;
+
+    char other[FS_MAX_PATH + 1];
+
     scan_records(log_begin(), [&](u32 off, Record& r, const char* name) {
-        if (r.invalidate_.get() == Record::InvalidateStatus::valid) {
-            return;
+        const auto hash = path_hash(name);
+
+        File* file = nullptr;
+        for (auto& f : files) {
+            if (f.hash_ == hash) {
+                read_record_name(f.newest_, other);
+                if (str_eq(name, other)) {
+                    file = &f;
+                    break;
+                }
+            }
         }
 
-        Record live;
-        if (find_file(name, live) not_eq -1) {
-            return;
+        if (not file) {
+            files.push_back({hash, off, 0, false});
+            file = &files.back();
         }
 
-        // Report each deleted file once, at its newest record.
-        bool newer = false;
-        scan_records(off + r.full_size(), [&](u32, Record&, const char* n) {
-            newer = newer or str_eq(n, name);
-        });
-
-        if (not newer) {
-            callback(name);
-        }
+        file->newest_ = off;
+        file->size_ = r.file_info_.data_length_.get();
+        file->live_ = file->live_ or
+                      r.invalidate_.get() == Record::InvalidateStatus::valid;
     });
+
+    // Report in log order of each file's newest record.
+    u32 last = 0;
+    while (true) {
+        File* next = nullptr;
+        for (auto& f : files) {
+            if (not f.live_ and f.newest_ > last and
+                (not next or f.newest_ < next->newest_)) {
+                next = &f;
+            }
+        }
+        if (not next) {
+            break;
+        }
+        last = next->newest_;
+        read_record_name(next->newest_, other);
+        callback(other, next->size_);
+    }
 }
 
 
@@ -2226,7 +2269,7 @@ bool undelete()
 
     int reported = 0;
     bool reported_live_file = false;
-    walk_deleted([&](const char* name) {
+    walk_deleted([&](const char* name, u32) {
         if (str_eq(name, path)) {
             ++reported;
         }
@@ -2246,7 +2289,7 @@ bool undelete()
     }
 
     bool still_reported = false;
-    walk_deleted([&](const char* name) {
+    walk_deleted([&](const char* name, u32) {
         still_reported = still_reported or str_eq(name, path);
     });
 
@@ -2626,13 +2669,22 @@ static const char* fuzz_check(const Model& model, const char** bad_path)
     }
 
     std::set<std::string> deleted;
-    walk_deleted([&](const char* name) { deleted.insert(name); });
+    bool sizes_ok = true;
+    walk_deleted([&](const char* name, u32 size) {
+        deleted.insert(name);
+        Record r;
+        find_revision(name, 0, r);
+        sizes_ok = sizes_ok and r.file_info_.data_length_.get() == size;
+    });
     for (auto p : fuzz_paths) {
         *bad_path = p;
         bool expect = not model.count(p) and file_revisions(p) > 0;
         if (expect not_eq (bool)deleted.count(p)) {
             return "walk_deleted mismatch";
         }
+    }
+    if (not sizes_ok) {
+        return "walk_deleted size mismatch";
     }
 
     *bad_path = nullptr;
@@ -3058,7 +3110,7 @@ static bool fuzz_corrupt_run(u32 seed)
         walk_revisions(n.c_str(), [](const RevisionInfo&) {});
         read_revision_of(n.c_str(), 1);
     }
-    walk_deleted([](const char* name) { read_revision_of(name, 0); });
+    walk_deleted([](const char* name, u32) { read_revision_of(name, 0); });
 
     auto after = random_content(rng);
     auto data = to_vector(after);

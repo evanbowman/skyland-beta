@@ -1662,7 +1662,7 @@ BINDING_TABLE({
      {SIG0(cons),
       [](int argc) {
           lisp::ListBuilder list;
-          flash_filesystem::walk_deleted([&list](const char* path) {
+          flash_filesystem::walk_deleted([&list](const char* path, u32) {
               list.push_back(lisp::make_string(path));
           });
           return list.result();
