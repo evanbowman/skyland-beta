@@ -36,6 +36,7 @@ static const SystemString titles[] = {
     SystemString::sf_difficulty,
     SystemString::permadeath_setting,
     SystemString::faction_setting,
+    SystemString::origin_setting,
 };
 
 
@@ -94,10 +95,167 @@ void AdventureModeSettingsScene::repaint_permadeath(bool on, bool selected)
 
 
 
+static const char* faction_symbol_name(Faction f)
+{
+    switch (f) {
+    case Faction::human:
+        return "human";
+    case Faction::goblin:
+        return "goblin";
+    case Faction::sylph:
+        return "sylph";
+    default:
+        return "";
+    }
+}
+
+
+
+static lisp::Value* origin_field(lisp::Value* entry, const char* key)
+{
+    lisp::Value* result = L_NIL;
+    lisp::l_foreach(entry->cons().cdr(), [&](lisp::Value* kvp) {
+        if (kvp->type() == lisp::Value::Type::cons and
+            kvp->cons().car()->type() == lisp::Value::Type::symbol and
+            str_eq(kvp->cons().car()->symbol().name(), key)) {
+            result = kvp->cons().cdr();
+        }
+    });
+    return result;
+}
+
+
+
+lisp::Value* AdventureModeSettingsScene::find_origin(u8 id)
+{
+    if (not origins_) {
+        return nullptr;
+    }
+
+    lisp::Value* result = nullptr;
+    lisp::l_foreach(*origins_, [&](lisp::Value* entry) {
+        auto v = origin_field(entry, "id");
+        if (v->type() == lisp::Value::Type::integer and
+            v->integer().value_ == id) {
+            result = entry;
+        }
+    });
+    return result;
+}
+
+
+
+Buffer<u8, 16> AdventureModeSettingsScene::faction_origins(Faction faction,
+                                                           bool unlocked_only)
+{
+    Buffer<u8, 16> result;
+    result.push_back(0);
+
+    if (not origins_ or not origin_lib_) {
+        return result;
+    }
+
+    lisp::l_foreach(*origins_, [&](lisp::Value* entry) {
+        auto id = origin_field(entry, "id");
+        auto f = origin_field(entry, "faction");
+        if (id->type() not_eq lisp::Value::Type::integer or
+            f->type() not_eq lisp::Value::Type::symbol) {
+            PLATFORM.fatal("origins/index.lisp: entry missing id or faction");
+        }
+        if (str_eq(f->symbol().name(), faction_symbol_name(faction)) and
+            (not unlocked_only or
+             origin_lib_->is_unlocked(id->integer().value_))) {
+            result.push_back(id->integer().value_);
+        }
+    });
+
+    return result;
+}
+
+
+
+bool AdventureModeSettingsScene::origin_row_visible()
+{
+    if (APP.faction() == Faction::random) {
+        return false;
+    }
+    if (APP.faction() == Faction::sylph and not has_completed_adv_mode()) {
+        return false;
+    }
+    return faction_origins(APP.faction(), false).size() > 1;
+}
+
+
+
+int AdventureModeSettingsScene::sel_max()
+{
+    return origin_row_visible() ? 3 : 2;
+}
+
+
+
+void AdventureModeSettingsScene::repaint_origin(bool selected)
+{
+    if (origin_ == 0) {
+        render_line(3,
+                    SystemString::origin_standard,
+                    SystemString::origin_desc_standard,
+                    selected);
+        return;
+    }
+
+    auto entry = find_origin(origin_);
+    if (not entry) {
+        PLATFORM.fatal("missing origin!");
+    }
+
+    auto name = origin_field(entry, "name");
+    auto desc = origin_field(entry, "desc");
+    if (name->type() not_eq lisp::Value::Type::string or
+        desc->type() not_eq lisp::Value::Type::string) {
+        PLATFORM.fatal("origins/index.lisp: entry missing name or desc");
+    }
+
+    if (origin_lib_->is_unlocked(origin_)) {
+        render_line(
+            3, name->string().value(), desc->string().value(), selected);
+        return;
+    }
+
+    auto hint = origin_field(entry, "hint");
+    if (hint->type() == lisp::Value::Type::string) {
+        render_line(3,
+                    name->string().value(),
+                    hint->string().value(),
+                    selected,
+                    true);
+    } else {
+        render_line(3,
+                    name->string().value(),
+                    loadstr(SystemString::origin_locked)->c_str(),
+                    selected,
+                    true);
+    }
+}
+
+
+
 void AdventureModeSettingsScene::render_line(int linenum,
                                              SystemString text,
                                              SystemString desc,
                                              bool selected)
+{
+    render_line(
+        linenum, loadstr(text)->c_str(), loadstr(desc)->c_str(), selected);
+}
+
+
+
+void AdventureModeSettingsScene::render_line(int linenum,
+                                             const char* text,
+                                             const char* desc,
+                                             bool selected,
+                                             bool locked)
 {
     StringBuffer<96> result;
     auto title = loadstr(titles[linenum]);
@@ -114,7 +272,7 @@ void AdventureModeSettingsScene::render_line(int linenum,
         result += " ";
     }
 
-    result += loadstr(text)->c_str();
+    result += text;
 
     auto& line = lines_[linenum];
     line.set_coord(OverlayCoord{2, (u8)(4 + linenum * 2)});
@@ -129,9 +287,17 @@ void AdventureModeSettingsScene::render_line(int linenum,
     static const auto highlight_colors =
         Text::OptColors{{custom_color(0xffffff), custom_color(0x406e98)}};
 
-    auto clr = highlight_colors;
-    if (not selected) {
-        clr = nullopt();
+    static const auto locked_highlight_colors =
+        Text::OptColors{{custom_color(0xa8b0c8), custom_color(0x406e98)}};
+
+    static const auto locked_colors = Text::OptColors{
+        {ColorConstant::med_blue_gray, ColorConstant::rich_black}};
+
+    Text::OptColors clr;
+    if (selected) {
+        clr = locked ? locked_highlight_colors : highlight_colors;
+    } else if (locked) {
+        clr = locked_colors;
     }
 
     if (selected) {
@@ -140,7 +306,7 @@ void AdventureModeSettingsScene::render_line(int linenum,
         line.append("  ");
     }
 
-    line.append(loadstr(text)->c_str(), clr);
+    line.append(text, clr);
 
     if (selected) {
         line.append(" >", clr);
@@ -150,7 +316,7 @@ void AdventureModeSettingsScene::render_line(int linenum,
         {ColorConstant::med_blue_gray, ColorConstant::rich_black}};
 
     if (selected) {
-        desc_->assign(loadstr(desc)->c_str(), {1, 14}, {28, 6}, 0, hint_colors);
+        desc_->assign(desc, {1, 14}, {28, 6}, 0, hint_colors);
     }
 }
 
@@ -172,9 +338,17 @@ void AdventureModeSettingsScene::repaint()
 
     show_dividing_line();
 
+    if (sel_ == 2 or not origin_row_visible()) {
+        // The faction row's block icons occupy the origin row.
+        lines_[3].erase();
+    } else {
+        repaint_origin(sel_ == 3);
+    }
+
     switch (sel_) {
+    case 3:
     case 0:
-        repaint_difficulty((int)APP.gp_.difficulty_, true);
+        repaint_difficulty((int)APP.gp_.difficulty_, sel_ == 0);
         repaint_permadeath(
             APP.gp_.stateflags_.get(GlobalPersistentData::permadeath_on),
             false);
@@ -274,6 +448,10 @@ void AdventureModeSettingsScene::enter(Scene& prev)
 
     prev_faction_ = APP.faction();
 
+    origins_ = APP.invoke_script("/scripts/origins/index.lisp");
+    origin_lib_.emplace();
+    select_last_origin();
+
 
     repaint();
 
@@ -354,8 +532,42 @@ void AdventureModeSettingsScene::update_field(bool inc)
             }
         }
         APP.faction() = (Faction)index;
+        select_last_origin();
         break;
     }
+
+    case 3: {
+        auto avail = faction_origins(APP.faction(), false);
+        u32 index = 0;
+        for (u32 i = 0; i < avail.size(); ++i) {
+            if (avail[i] == origin_) {
+                index = i;
+            }
+        }
+        if (inc) {
+            index = (index + 1) % avail.size();
+        } else {
+            index = index == 0 ? avail.size() - 1 : index - 1;
+        }
+        origin_ = avail[index];
+        break;
+    }
+    }
+}
+
+
+
+void AdventureModeSettingsScene::select_last_origin()
+{
+    origin_ = 0;
+    if (not origin_lib_) {
+        return;
+    }
+    auto last = origin_lib_->last_selected(APP.faction());
+    for (auto id : faction_origins(APP.faction(), true)) {
+        if (id == last) {
+            origin_ = id;
+        }
     }
 }
 
@@ -378,20 +590,18 @@ ScenePtr AdventureModeSettingsScene::update(Time delta)
             k, milliseconds(500), milliseconds(100));
     };
 
-    static const int sel_max = 2;
-
     if (test_button(Button::up)) {
         if (sel_ > 0) {
             --sel_;
         } else {
-            sel_ = sel_max;
+            sel_ = sel_max();
         }
         PLATFORM.speaker().play_sound("click_wooden", 2);
         repaint();
     }
 
     if (test_button(Button::down)) {
-        if (sel_ < sel_max) {
+        if (sel_ < sel_max()) {
             ++sel_;
         } else {
             sel_ = 0;
@@ -417,6 +627,17 @@ ScenePtr AdventureModeSettingsScene::update(Time delta)
 
         if (APP.faction() == Faction::sylph and not has_completed_adv_mode()) {
             PLATFORM.speaker().play_sound("beep_error", 3);
+            return null_scene();
+        }
+
+        if (APP.faction() not_eq Faction::random and
+            not origin_lib_->is_unlocked(origin_)) {
+            PLATFORM.speaker().play_sound("beep_error", 3);
+            if (sel_ not_eq 3) {
+                // Show the unlock hint, so it's clear why we can't start.
+                sel_ = 3;
+                repaint();
+            }
             return null_scene();
         }
 
@@ -454,13 +675,21 @@ ScenePtr AdventureModeSettingsScene::update(Time delta)
             save::store_global_data(APP.gp_);
         }
 
+        if (APP.faction() not_eq Faction::random and
+            origin_lib_->last_selected(APP.faction()) not_eq origin_) {
+            origin_lib_->set_last_selected(APP.faction(), origin_);
+            origin_lib_->store();
+        }
+
         if (APP.faction() == Faction::random) {
             APP.faction() = (Faction)rng::choice<3>(rng::critical_state);
             if (not has_completed_adv_mode()) {
                 // Sylph are not selectable yet...
                 APP.faction() = (Faction)rng::choice<2>(rng::critical_state);
             }
-            sel_ = sel_max;
+            auto avail = faction_origins(APP.faction(), true);
+            origin_ = avail[rng::choice(avail.size(), rng::critical_state)];
+            sel_ = 2;
             repaint();
             for (int i = 0; i < 25; ++i) {
                 PLATFORM.screen().clear();
@@ -471,6 +700,12 @@ ScenePtr AdventureModeSettingsScene::update(Time delta)
         ZoneImageScene::BackgroundTask loading_task;
 
         if (newgame_) {
+            lisp::Value* origin_sym = L_NIL;
+            if (auto entry = find_origin(origin_)) {
+                origin_sym = entry->cons().car();
+            }
+            lisp::set_var("origin", origin_sym);
+
             loading_task = [] {
                 ScriptPreloadGuard preload;
                 load_difficulty_profile();

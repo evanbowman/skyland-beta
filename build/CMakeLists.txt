@@ -114,6 +114,7 @@ set(SOURCES
   ${SOURCE_DIR}/skyland/skyland.cpp
   ${SOURCE_DIR}/skyland/network.cpp
   ${SOURCE_DIR}/skyland/dataCart.cpp
+  ${SOURCE_DIR}/skyland/originLibrary.cpp
   ${SOURCE_DIR}/skyland/roomPool.cpp
   ${SOURCE_DIR}/skyland/settings.cpp
   ${SOURCE_DIR}/skyland/bulkTimer.cpp

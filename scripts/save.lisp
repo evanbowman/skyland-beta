@@ -30,6 +30,7 @@
  (cons 'groups (groups))
  (cons 'nav (wg-nav-path))
  (cons 'faction (faction))
+ (cons 'origin origin)
  (cons 'pending-events pending-events)
  (cons 'crystal-tone (list (engine-get "energy_glow_color")
                            (engine-get "spr_energy_color_1")

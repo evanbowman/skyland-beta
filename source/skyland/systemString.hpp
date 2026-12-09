@@ -894,6 +894,11 @@ enum class SystemString {
 
     choose_language,
 
+    origin_setting,
+    origin_standard,
+    origin_locked,
+    origin_desc_standard,
+
     count,
 };
 

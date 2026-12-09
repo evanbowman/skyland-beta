@@ -12,6 +12,8 @@
 #pragma once
 
 #include "graphics/overlay.hpp"
+#include "script/lisp.hpp"
+#include "skyland/originLibrary.hpp"
 #include "skyland/scene.hpp"
 
 
@@ -42,17 +44,30 @@ public:
                      SystemString desc,
                      bool selected);
 
+    void render_line(int linenum,
+                     const char* text,
+                     const char* desc,
+                     bool selected,
+                     bool locked = false);
+
     void update_field(bool inc);
 
 private:
     void repaint_difficulty(int difficulty, bool selected);
     void repaint_permadeath(bool on, bool selected);
     void repaint_faction(Faction faction, bool selected);
+    void repaint_origin(bool selected);
+    void select_last_origin();
+
+    lisp::Value* find_origin(u8 id);
+    Buffer<u8, 16> faction_origins(Faction faction, bool unlocked_only);
+    bool origin_row_visible();
+    int sel_max();
 
     void repaint();
 
     Optional<Text> title_;
-    Buffer<Text, 3> lines_;
+    Buffer<Text, 4> lines_;
 
     int sel_ = 0;
 
@@ -61,6 +76,9 @@ private:
     u8 original_;
     Bitvector<64> stateflags_cached_;
     Faction prev_faction_;
+    Optional<lisp::Protected> origins_;
+    Optional<OriginLibrary> origin_lib_;
+    u8 origin_ = 0;
     bool init_ = true;
 };
 

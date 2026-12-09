@@ -17,6 +17,7 @@
 #include "ext_workram_data.hpp"
 #include "fnv.hpp"
 #include "macrocosmEngine.hpp"
+#include "originLibrary.hpp"
 #include "platform/flash_filesystem.hpp"
 #include "player/autopilotPlayer.hpp"
 #include "player/opponent/enemyAI.hpp"
@@ -1091,6 +1092,24 @@ BINDING_TABLE({
 
           DataCartLibrary lib;
           return lisp::make_boolean((bool)lib.load(L_LOAD_INT(0)));
+      }}},
+    {"origin-unlock",
+     {SIG1(nil, rational),
+      [](int argc) {
+          L_EXPECT_RATIONAL(0);
+
+          OriginLibrary lib;
+          lib.unlock(L_LOAD_INT(0));
+
+          return L_NIL;
+      }}},
+    {"origin-unlocked?",
+     {SIG1(nil, rational),
+      [](int argc) {
+          L_EXPECT_RATIONAL(0);
+
+          OriginLibrary lib;
+          return lisp::make_boolean(lib.is_unlocked(L_LOAD_INT(0)));
       }}},
     {"cart-read",
      {SIG2(string, rational, string),

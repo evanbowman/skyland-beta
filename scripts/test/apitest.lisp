@@ -539,6 +539,39 @@
 (end-test)
 
 
+(begin-test "origins")
+
+(assert-v (origin-unlocked? 0))
+
+;; NOTE: errors are values, and foreach (or a non-final expression in a let
+;; body) discards them, so each assertion here is a top-level form.
+(setq temp (eval-file "/scripts/origins/index.lisp"))
+
+(assert-eq nil
+           (filter (lambda (entry)
+                     (let ((id (lookup 'id (cdr entry)))
+                           (hint (lookup 'hint (cdr entry))))
+                       (not (and (symbol? (car entry))
+                                 (int? id)
+                                 (> id 0)
+                                 (< id 64)
+                                 (contains '(human goblin sylph)
+                                           (lookup 'faction (cdr entry)))
+                                 (string? (lookup 'name (cdr entry)))
+                                 (string? (lookup 'desc (cdr entry)))
+                                 (or (nil? hint) (string? hint))))))
+                   temp))
+
+;; Duplicate ids:
+(assert-eq nil
+           (let ((ids (map (lambda (entry) (lookup 'id (cdr entry))) temp)))
+             (filter (lambda (id)
+                       (> (length (filter (lambda (x) (equal x id)) ids)) 1))
+                     ids)))
+
+(end-test)
+
+
 (regr-print "All tests passed!" 1 3)
 
 (unbind 'begin-test

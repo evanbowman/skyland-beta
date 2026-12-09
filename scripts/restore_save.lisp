@@ -85,5 +85,7 @@
       (if fact
           (faction-set fact)))
 
+    (setq origin (load 'origin))
+
     (when (> (load 'save-protocol) 1)
       (difficulty-set (load 'diff)))))

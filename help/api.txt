@@ -53,6 +53,26 @@ o──────────────────────────�
 
 o────────────────────────────o
 
+ (origin-unlock integer)
+
+ Unlock origin N, making it
+ selectable in the adventure
+ setup menu. See
+ scripts/origins/index.lisp.
+
+
+o────────────────────────────o
+
+ (origin-unlocked? integer)
+
+ True if you have unlocked
+ origin N. Origin 0 (each
+ faction's standard origin)
+ is always unlocked.
+
+
+o────────────────────────────o
+
  (cart-info integer)
 
  Return a cart's name and

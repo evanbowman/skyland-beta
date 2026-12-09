@@ -69,3 +69,11 @@
 ;; opens the island editor from the sky chart, and the procgen opponent is still
 ;; activated and switches the game into skyland-forever.
 (opponent-mode 'neutral)
+
+
+;; The setup menu sets origin to an origin symbol, or nil for the standard
+;; origin. See scripts/origins/index.lisp.
+(when origin
+  (let ((path (format "/scripts/origins/%/newgame.lisp" origin)))
+    (when (file-exists? path)
+      (eval-file path))))

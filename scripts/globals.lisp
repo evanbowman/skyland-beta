@@ -34,6 +34,7 @@
  'adv-var-set
  'adv-var-list
  'tr-bindings
+ 'origin
  'tr-files)
 
 
