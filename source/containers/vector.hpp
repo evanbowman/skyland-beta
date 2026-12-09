@@ -363,10 +363,14 @@ public:
             seek_chunk(current, size);
         }
 
-        if (size == (int)Chunk::elems() and not current->header_.next_) {
-            auto sbr = Mem::create(t);
-            Chunk::initialize(sbr, current);
-            current->header_.next_ = sbr;
+        if (size == (int)Chunk::elems()) {
+            // NOTE: the next chunk may already exist, after a clear() or
+            // pop_back().
+            if (not current->header_.next_) {
+                auto sbr = Mem::create(t);
+                Chunk::initialize(sbr, current);
+                current->header_.next_ = sbr;
+            }
             current = (Chunk*)(*current->header_.next_)->data_;
             size = 0;
         }
@@ -393,10 +397,12 @@ public:
             seek_chunk(current, size);
         }
 
-        if (size == (int)Chunk::elems() and not current->header_.next_) {
-            auto sbr = make_zeroed_sbr(data_->tag_);
-            Chunk::initialize(sbr, current);
-            current->header_.next_ = sbr;
+        if (size == (int)Chunk::elems()) {
+            if (not current->header_.next_) {
+                auto sbr = make_zeroed_sbr(data_->tag_);
+                Chunk::initialize(sbr, current);
+                current->header_.next_ = sbr;
+            }
             current = (Chunk*)(*current->header_.next_)->data_;
             size = 0;
         }
@@ -416,12 +422,12 @@ public:
 
         Chunk* current = (Chunk*)data_->data_;
 
-        int size = size_;
+        int index = size_ - 1;
 
-        seek_chunk(current, size);
+        seek_chunk(current, index);
 
         --size_;
-        (current->array() + (size - 1))->~T();
+        (current->array() + index)->~T();
     }
 
 

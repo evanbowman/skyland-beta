@@ -27,6 +27,9 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <set>
+#include <string>
 
 
 
@@ -76,8 +79,25 @@ public:
     }
 
 
+    static inline int erase_count_ = 0;
+    static inline int oob_accesses_ = 0;
+
+    bool out_of_bounds(u32 length, u32 offset)
+    {
+        if ((u64)offset + length > data_.size()) {
+            if (oob_accesses_++ < 5) {
+                std::cout << "save media access out of bounds! offset "
+                          << offset << ", length " << length << std::endl;
+            }
+            return true;
+        }
+        return false;
+    }
+
+
     void erase_save_sector()
     {
+        ++erase_count_;
         auto cap = save_capacity();
         data_.clear();
         for (int i = 0; i < cap; ++i) {
@@ -115,6 +135,10 @@ public:
             --writes_until_power_loss_;
         }
 
+        if (out_of_bounds(data_length, offset)) {
+            return false;
+        }
+
         if (offset % 2 not_eq 0 or data_length % 2 not_eq 0) {
             std::cout << "write size " << data_length << std::endl;
             std::cout << "bad flash write alignment" << std::endl;
@@ -134,6 +158,10 @@ public:
 
     bool read_save_data(void* buffer, u32 data_length, u32 offset)
     {
+        if (out_of_bounds(data_length, offset)) {
+            memset(buffer, 0xff, data_length);
+            return false;
+        }
         for (u32 i = 0; i < data_length; ++i) {
             ((u8*)buffer)[i] = data_[offset + i];
         }
@@ -167,7 +195,6 @@ public:
     }
 
 
-private:
     std::vector<uint8_t> data_;
 };
 
@@ -456,7 +483,7 @@ u32 sector_used()
 
 u32 sector_avail()
 {
-    return disk_capacity - end_offset;
+    return end_offset < disk_capacity ? disk_capacity - end_offset : 0;
 }
 
 
@@ -610,9 +637,30 @@ InitStatus initialize(const InitConfig& conf)
             break;
         }
 
+        // NOTE: stores leave room for a record header after the end of the log,
+        // which readers read to find the end.
         u32 record_end = offset + r.full_size();
-        if (record_end > start_offset + disk_capacity) {
+        if (record_end + sizeof(Record) > disk_capacity) {
             info("record extends past end of save media, reformatting");
+            reformat = true;
+            break;
+        }
+
+        // NOTE: everything else trusts the name length, and reads names into
+        // FS_MAX_PATH sized buffers.
+        if (r.file_info_.name_length_ == 0 or
+            r.file_info_.name_length_ > FS_MAX_PATH) {
+            info("bad record name length, reformatting");
+            reformat = true;
+            break;
+        }
+
+        // NOTE: the flags aren't covered by the crc, and reads drop the padding
+        // byte, which an empty record doesn't have.
+        if ((r.file_info_.flags_[0] &
+             Record::FileInfo::Flags0::has_end_padding) and
+            r.file_info_.data_length_.get() == 0) {
+            info("bad record padding, reformatting");
             reformat = true;
             break;
         }
@@ -828,7 +876,7 @@ Optional<RevisionPath> parse_revision_path(const char* path)
         }
     }
 
-    if (not sep or sep == path) {
+    if (not sep or sep == path or sep - path > max_path) {
         return std::nullopt;
     }
 
@@ -838,7 +886,7 @@ Optional<RevisionPath> parse_revision_path(const char* path)
         revision = 0;
     } else if (*num == '-' and num[1] not_eq '\0') {
         for (auto d = num + 1; *d not_eq '\0'; ++d) {
-            if (*d < '0' or *d > '9') {
+            if (*d < '0' or *d > '9' or revision > 100000) {
                 return std::nullopt;
             }
             revision = revision * 10 + (*d - '0');
@@ -945,6 +993,38 @@ template <typename F> static void scan_records(u32 offset, F&& callback)
 static u32 log_begin()
 {
     return start_offset + sizeof(Root);
+}
+
+
+
+// Writes a record's header, after the rest of the record, with the name length
+// last. Until then, the record reads as the end of the log, so a power loss
+// can't leave a partly written record that looks valid. Returns the number of
+// failed writes.
+static int write_record_header(const Record& r, u32 record_offset)
+{
+    static_assert(sizeof(Record) == 8 and
+                  offsetof(Record::FileInfo, name_length_) == 3 and
+                  offsetof(Record::FileInfo, data_length_) == 4);
+
+    int errors = 0;
+    auto field = [&](u32 offset) {
+        if (not PLATFORM.write_save_data(
+                (const u8*)&r + offset, 2, record_offset + offset)) {
+            ++errors;
+        }
+    };
+
+    field(2); // crc_, flags_[0]
+    field(6); // data_length_
+    if (r.invalidate_.get() not_eq Record::InvalidateStatus::valid) {
+        // Only for revisions retained by compaction. Live records leave this
+        // unwritten, as invalidating them later needs to write it.
+        field(0);
+    }
+    field(4); // flags_[1], name_length_
+
+    return errors;
 }
 
 
@@ -1095,10 +1175,10 @@ static void compact(u32 reserve)
 
     PLATFORM.erase_save_sector();
 
-    // The root goes first, and each record's name length last, so that a power
-    // loss during write-back leaves a valid log of the records written so far.
-    // The next boot sees non-0xff bytes past the end of the log and compacts
-    // away anything partially written.
+    // The root goes first, so that a power loss during write-back leaves a valid
+    // log of the records written so far. The next boot sees non-0xff bytes past
+    // the end of the log, and compacts away anything partially written. See
+    // write_record_header().
     Root root;
     init_root(root);
 
@@ -1113,14 +1193,6 @@ static void compact(u32 reserve)
         write_offset += buffer.size();
         buffer.clear();
     };
-
-    auto write_field = [&](const Record& r, u32 record_offset, u32 field) {
-        PLATFORM.write_save_data((u8*)&r + field, 2, record_offset + field);
-    };
-
-    static_assert(sizeof(Record) == 8 and
-                  offsetof(Record::FileInfo, name_length_) == 3 and
-                  offsetof(Record::FileInfo, data_length_) == 4);
 
     // NOTE: Vector::operator[] walks the chunk list from the start, so iterate.
     auto it = data.begin();
@@ -1142,14 +1214,7 @@ static void compact(u32 reserve)
         }
         flush();
 
-        write_field(r, record_offset, 2); // crc, flags_[0]
-        write_field(r, record_offset, 6); // data_length_
-        if (r.invalidate_.get() not_eq Record::InvalidateStatus::valid) {
-            // A retained revision. Live records leave this unwritten, as a
-            // later invalidation needs to write it.
-            write_field(r, record_offset, 0);
-        }
-        write_field(r, record_offset, 4); // flags_[1], name_length_
+        write_record_header(r, record_offset);
     }
 
     end_offset = write_offset;
@@ -1213,7 +1278,8 @@ bool store_file_data(const char* path,
         reserved_char = reserved_char or *p == ';';
     }
 
-    if (is_path_bad(path) or reserved_char) {
+    if (is_path_bad(path) or reserved_char or
+        PLATFORM.strlen(path) > FS_MAX_PATH) {
         info(format("invalid file name! %", path));
         return false;
     }
@@ -1238,6 +1304,14 @@ bool store_file_data(const char* path,
         input_padding = true;
     }
 
+    if (input.size() > 0xffff) {
+        // Too large for Record::FileInfo::data_length_.
+        if (input_padding) {
+            input.pop_back();
+        }
+        return false;
+    }
+
 
     auto path_len = PLATFORM.strlen(path);
     u8 path_padding = 0;
@@ -1250,7 +1324,8 @@ bool store_file_data(const char* path,
     const auto path_total = path_len + path_padding;
 
     const u32 required_space = input.size() + path_total + sizeof(Record);
-    const auto avail_space = sector_avail() - sizeof(Record);
+    const u32 avail_space =
+        sector_avail() > sizeof(Record) ? sector_avail() - sizeof(Record) : 0;
 
     auto existing_size = file_size(path);
     // The file already exists. We will unlink it, allowing us to count the
@@ -1296,11 +1371,7 @@ bool store_file_data(const char* path,
     // info( format("calculated crc %", crc8));
 
     const auto record_offset = end_offset;
-    auto off = end_offset;
-    static_assert(sizeof(Record) == sizeof(Record::FileInfo) + 2);
-    ++off; // Skip the invalid bytes, which we don't want to write yet.
-    ++off;
-
+    u32 off = record_offset + sizeof(Record);
 
     Record::FileInfo info;
     info.crc_ = crc8;
@@ -1319,11 +1390,6 @@ bool store_file_data(const char* path,
 
     int write_errors = 0;
 
-    if (not PLATFORM.write_save_data(&info, sizeof info, off)) {
-        ++write_errors;
-    }
-    off += sizeof info;
-
     char file_name[FS_MAX_PATH + 1];
     memset(file_name, 0, FS_MAX_PATH + 1);
     memcpy(file_name, path, path_len);
@@ -1335,6 +1401,11 @@ bool store_file_data(const char* path,
 
 
     write_errors += batch_write(off, input.begin(), input.end());
+
+    Record r;
+    r.invalidate_.set(Record::InvalidateStatus::valid);
+    r.file_info_ = info;
+    write_errors += write_record_header(r, record_offset);
 
     end_offset = off;
 
@@ -1434,18 +1505,23 @@ u32 read_file_data(const char* path, Vector<char>& output)
 
 bool copy_file(const char* from_path, const char* to_path)
 {
-    Vector<char> contents;
-    if (read_file_data(from_path, contents)) {
-        return store_file_data(to_path, contents);
+    if (not file_exists(from_path)) {
+        return false;
     }
 
-    return false;
+    Vector<char> contents;
+    read_file_data(from_path, contents);
+    return store_file_data(to_path, contents);
 }
 
 
 
 bool move_file(const char* from_path, const char* to_path)
 {
+    if (str_eq(from_path, to_path)) {
+        return file_exists(from_path);
+    }
+
     if (copy_file(from_path, to_path)) {
         unlink_file(from_path);
         return true;
@@ -2312,6 +2388,886 @@ bool retained_revisions_test()
 
 
 
+// Set FUZZ_BASE to run the fuzz tests with a different set of seeds.
+static u32 fuzz_base()
+{
+    auto base = getenv("FUZZ_BASE");
+    return base ? atoi(base) : 0;
+}
+
+
+
+struct Rng
+{
+    u32 state_;
+
+    u32 next()
+    {
+        state_ ^= state_ << 13;
+        state_ ^= state_ >> 17;
+        state_ ^= state_ << 5;
+        return state_;
+    }
+
+    u32 below(u32 n)
+    {
+        return next() % n;
+    }
+};
+
+
+
+using Bytes = std::vector<char>;
+using Model = std::map<std::string, Bytes>;
+
+
+
+static Bytes random_content(Rng& rng)
+{
+    u32 size;
+    auto k = rng.below(100);
+    if (k < 5) {
+        size = 0;
+    } else if (k < 70) {
+        size = rng.below(300);
+    } else if (k < 95) {
+        size = rng.below(3000);
+    } else {
+        size = rng.below(20000);
+    }
+
+    Bytes result;
+    auto mode = rng.below(3);
+    for (u32 i = 0; i < size; ++i) {
+        switch (mode) {
+        case 0:
+            result.push_back((char)rng.next());
+            break;
+        case 1:
+            result.push_back('a' + rng.below(3));
+            break;
+        default:
+            result.push_back(" (defn foo)\n"[rng.below(12)]);
+            break;
+        }
+    }
+    return result;
+}
+
+
+
+static Vector<char> to_vector(const Bytes& b)
+{
+    Vector<char> result;
+    for (char c : b) {
+        result.push_back(c);
+    }
+    return result;
+}
+
+
+
+static Bytes to_bytes(Vector<char>& v)
+{
+    Bytes result;
+    for (char c : v) {
+        result.push_back(c);
+    }
+    return result;
+}
+
+
+
+static Bytes read_bytes_of(const char* path)
+{
+    Vector<char> data;
+    read_file_data(path, data);
+    return to_bytes(data);
+}
+
+
+
+static Bytes read_revision_of(const char* path, int revision)
+{
+    Vector<char> data;
+    read_file_revision(path, revision, data);
+    return to_bytes(data);
+}
+
+
+
+static const char* fuzz_paths[] = {
+    "/a.dat",
+    "/b",
+    "/save/adventure.dat",
+    "/save/adventure.lisp",
+    "/mods/init.lisp",
+    "/x/y/z/deep.txt",
+    "/odd.txt",
+    "/save/qr.dat",
+    // FS_MAX_PATH characters:
+    "/long/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "aaaaaaaaaaaaa",
+};
+
+static constexpr int fuzz_path_count = sizeof fuzz_paths / sizeof fuzz_paths[0];
+
+
+
+static void make_blank_image(const char* suffix, int capacity)
+{
+    std::ofstream out(std::string("Skyland") + suffix,
+                      std::ios::out | std::ios::binary);
+    for (int i = 0; i < capacity; ++i) {
+        out.put((char)0xff);
+    }
+}
+
+
+
+// Owns the emulated save media, and simulates turning the console off and on.
+struct Console
+{
+    std::unique_ptr<Platform> pfrm_;
+    bool flip_ = false;
+
+    Console(const char* image)
+    {
+        reset();
+        pfrm_ = std::make_unique<Platform>(image, ".regr_fz_a");
+        initialize({.offset_ = 8});
+    }
+
+    void reboot()
+    {
+        const char* in = flip_ ? ".regr_fz_b" : ".regr_fz_a";
+        const char* out = flip_ ? ".regr_fz_a" : ".regr_fz_b";
+        flip_ = not flip_;
+        pfrm_.reset();
+        reset();
+        pfrm_ = std::make_unique<Platform>(in, out);
+        initialize({.offset_ = 8});
+    }
+};
+
+
+
+static bool fuzz_fail(const char* what, u32 seed, int step, const char* path)
+{
+    std::cerr << what << " (seed " << seed << ", step " << step << ", "
+              << (path ? path : "") << ")" << std::endl;
+    return false;
+}
+
+
+
+// Checks the filesystem against the model. Returns an error description, or
+// nullptr.
+static const char* fuzz_check(const Model& model, const char** bad_path)
+{
+    std::set<std::string> listed;
+    bool dup = false;
+    walk([&](const char* name, u32) {
+        dup = dup or not listed.insert(name).second;
+    });
+    if (dup) {
+        return "file listed twice";
+    }
+
+    for (auto& name : listed) {
+        if (not model.count(name)) {
+            *bad_path = fuzz_paths[0];
+            for (auto p : fuzz_paths) {
+                if (name == p) {
+                    *bad_path = p;
+                }
+            }
+            return "unexpected file";
+        }
+    }
+
+    for (auto& [name, contents] : model) {
+        *bad_path = name.c_str();
+        if (not listed.count(name)) {
+            return "missing file";
+        }
+        if (not file_exists(name.c_str())) {
+            return "file_exists false";
+        }
+        if (read_bytes_of(name.c_str()) not_eq contents) {
+            if (getenv("FUZZ_TRACE")) {
+                auto got = read_bytes_of(name.c_str());
+                u32 i = 0;
+                while (i < got.size() and i < contents.size() and
+                       got[i] == contents[i]) {
+                    ++i;
+                }
+                std::cout << "  got " << got.size() << " bytes, expected "
+                          << contents.size() << ", first diff at " << i
+                          << ", file_size " << file_size(name.c_str())
+                          << std::endl;
+            }
+            return "contents differ";
+        }
+        if (read_revision_of(name.c_str(), 0) not_eq contents) {
+            return "revision 0 differs";
+        }
+        std::string rp = name + ";0";
+        if (read_bytes_of(rp.c_str()) not_eq contents) {
+            return "revision path differs";
+        }
+    }
+
+    for (auto p : fuzz_paths) {
+        *bad_path = p;
+        if (not model.count(p) and file_exists(p)) {
+            return "deleted file exists";
+        }
+    }
+
+    std::set<std::string> deleted;
+    walk_deleted([&](const char* name) { deleted.insert(name); });
+    for (auto p : fuzz_paths) {
+        *bad_path = p;
+        bool expect = not model.count(p) and file_revisions(p) > 0;
+        if (expect not_eq (bool)deleted.count(p)) {
+            return "walk_deleted mismatch";
+        }
+    }
+
+    *bad_path = nullptr;
+
+    if (end_offset not_eq expected_compacted_end() + gap_space) {
+        return "log size accounting";
+    }
+
+    auto stats = statistics();
+    if (stats.bytes_used_ + stats.bytes_available_ not_eq
+        disk_capacity - start_offset) {
+        return "statistics don't add up";
+    }
+
+    if (Platform::bad_writes_ or Platform::oob_accesses_) {
+        return "bad media access";
+    }
+
+    return nullptr;
+}
+
+
+
+static u32 record_space(const char* path, u32 data_size)
+{
+    u32 path_len = strlen(path);
+    return sizeof(Record) + path_len + path_len % 2 + data_size + data_size % 2;
+}
+
+
+
+static bool fuzz_run(u32 seed, int capacity, bool wears, int steps)
+{
+    Rng rng{seed};
+    Platform::save_media_wears_ = wears;
+    make_blank_image(".regr_fz_blank", capacity);
+    Console console(".regr_fz_blank");
+
+    Model model;
+
+    for (int step = 0; step < steps; ++step) {
+        auto path = fuzz_paths[rng.below(fuzz_path_count)];
+        auto other = fuzz_paths[rng.below(fuzz_path_count)];
+        auto op = rng.below(100);
+
+        if (getenv("FUZZ_TRACE")) {
+            std::cout << "step " << step << " op " << op << " " << path << " "
+                      << other << std::endl;
+        }
+
+        if (op < 45) {
+            auto contents = random_content(rng);
+            auto data = to_vector(contents);
+            bool compress = rng.below(3) == 0;
+            auto avail = statistics().bytes_available_;
+            bool stored =
+                store_file_data(path, data, {.use_compression_ = compress});
+            if (getenv("FUZZ_TRACE")) {
+                std::cout << "  store size " << contents.size() << " compress "
+                          << compress << " -> " << stored << ", avail "
+                          << avail << ", end " << end_offset << ", gap "
+                          << gap_space << std::endl;
+            }
+            if (stored) {
+                model[path] = contents;
+            } else if (not compress and
+                       record_space(path, contents.size()) + 2 * sizeof(Record) <
+                           avail) {
+                return fuzz_fail("store failed with space", seed, step, path);
+            }
+        } else if (op < 55) {
+            unlink_file(path);
+            model.erase(path);
+        } else if (op < 62) {
+            console.reboot();
+        } else if (op < 65) {
+            compact();
+        } else if (op < 75) {
+            int revs = file_revisions(path);
+            if (revs) {
+                int rev = rng.below(revs);
+                auto contents = read_revision_of(path, rev);
+                std::string rp = std::string(path) + ";-" + std::to_string(rev);
+                if (rev and read_bytes_of(rp.c_str()) not_eq contents) {
+                    return fuzz_fail("revision path read", seed, step, path);
+                }
+                if (restore_file_revision(path, rev)) {
+                    model[path] = contents;
+                }
+            }
+        } else if (op < 82) {
+            if (copy_file(path, other)) {
+                model[other] = model[path];
+            }
+        } else if (op < 88) {
+            if (move_file(path, other)) {
+                auto contents = model[path];
+                model.erase(path);
+                model[other] = contents;
+            }
+        } else if (op < 94) {
+            // Rejected names must not be stored.
+            std::string long_path = std::string(fuzz_paths[8]) + "b";
+            std::string huge_path(300, 'h');
+            huge_path[0] = '/';
+            const char* bad[] = {"",
+                                 "rel/path",
+                                 "/semi;colon",
+                                 "/x\x80",
+                                 long_path.c_str(),
+                                 huge_path.c_str()};
+            auto data = to_vector(random_content(rng));
+            if (store_file_data(bad[rng.below(6)], data)) {
+                return fuzz_fail("stored a bad name", seed, step, nullptr);
+            }
+        } else {
+            auto data = to_vector(Bytes(rng.below(70000), 'q'));
+            if (store_file_data(path, data) and data.size() > 65535) {
+                return fuzz_fail("stored an oversized file", seed, step, path);
+            }
+            if (data.size() <= 65535 and file_exists(path) and
+                read_bytes_of(path).size() == data.size()) {
+                model[path] = to_bytes(data);
+            }
+        }
+
+        const char* bad_path = nullptr;
+        if (auto err = fuzz_check(model, &bad_path)) {
+            return fuzz_fail(err, seed, step, bad_path);
+        }
+    }
+
+    Platform::save_media_wears_ = true;
+    return true;
+}
+
+
+
+bool vector_refill()
+{
+    // Refilling a vector past a chunk boundary, after clear() or pop_back(),
+    // used to write past the end of the first chunk.
+    Vector<char> v;
+    Vector<char> neighbor;
+    for (int i = 0; i < 20000; ++i) {
+        v.push_back('x');
+        neighbor.push_back((char)i);
+    }
+
+    for (int round = 0; round < 3; ++round) {
+        if (round == 0) {
+            v.clear();
+        } else {
+            while (v.size() > (u32)(round * 7000)) {
+                v.pop_back();
+            }
+        }
+        while (v.size() < 20000) {
+            v.push_back((char)(v.size() * 7));
+        }
+        u32 i = 0;
+        for (char c : v) {
+            bool refilled = round == 0 or i >= (u32)(round * 7000);
+            if (refilled and c not_eq (char)(i * 7)) {
+                std::cerr << "refill mismatch at " << i << std::endl;
+                return false;
+            }
+            ++i;
+        }
+    }
+
+    u32 i = 0;
+    for (char c : neighbor) {
+        if (c not_eq (char)i++) {
+            std::cerr << "neighboring vector corrupted" << std::endl;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+
+bool fuzz_model()
+{
+    if (auto seed = getenv("FUZZ_SEED")) {
+        auto n = atoi(seed);
+        return fuzz_run(n,
+                        atoi(getenv("FUZZ_CAP")),
+                        atoi(getenv("FUZZ_WEARS")),
+                        atoi(getenv("FUZZ_STEPS")));
+    }
+
+    if (strlen(fuzz_paths[8]) not_eq FS_MAX_PATH) {
+        std::cerr << "long test path is the wrong length" << std::endl;
+        return false;
+    }
+
+    for (u32 seed = 1; seed <= 60; ++seed) {
+        if (not fuzz_run(seed * 7919 + fuzz_base(),
+                         seed % 2 ? 32000 : 64000,
+                         seed % 3,
+                         300)) {
+            Platform::save_media_wears_ = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+
+
+static Model observe()
+{
+    Model result;
+    std::vector<std::string> names;
+    walk([&](const char* name, u32) { names.push_back(name); });
+    for (auto& n : names) {
+        result[n] = read_bytes_of(n.c_str());
+    }
+    return result;
+}
+
+
+
+// Random operations, with power cut at a random point during some of them.
+// After a cut, the file being operated on must hold its old or new contents,
+// and other files must be intact, unless the cut happened during compaction,
+// where files not yet written back are lost.
+static bool fuzz_power_run(u32 seed, int capacity, bool wears, int steps)
+{
+    Rng rng{seed};
+    Platform::save_media_wears_ = wears;
+    make_blank_image(".regr_fz_blank", capacity);
+    Console console(".regr_fz_blank");
+
+    Model model;
+
+    for (int step = 0; step < steps; ++step) {
+        auto path = fuzz_paths[rng.below(fuzz_path_count)];
+        auto op = rng.below(100);
+
+        const bool had = model.count(path);
+        const Bytes old = had ? model[path] : Bytes{};
+        Optional<Bytes> updated;
+
+        if (rng.below(3) == 0) {
+            Platform::writes_until_power_loss_ =
+                rng.below(4) == 0 ? rng.below(4000) : rng.below(12);
+        }
+        const int erases = Platform::erase_count_;
+
+        if (getenv("FUZZ_TRACE")) {
+            std::cout << "step " << step << " op " << op << " " << path
+                      << " cut " << Platform::writes_until_power_loss_
+                      << " had " << had << " old size " << old.size()
+                      << std::endl;
+        }
+
+        bool lost_power = false;
+        try {
+            if (op < 55) {
+                auto contents = random_content(rng);
+                auto data = to_vector(contents);
+                updated = contents;
+                if (store_file_data(
+                        path, data, {.use_compression_ = rng.below(3) == 0})) {
+                    model[path] = contents;
+                }
+            } else if (op < 70) {
+                unlink_file(path);
+                model.erase(path);
+            } else if (op < 85) {
+                int revs = file_revisions(path);
+                if (revs) {
+                    int rev = rng.below(revs);
+                    auto contents = read_revision_of(path, rev);
+                    updated = contents;
+                    if (restore_file_revision(path, rev)) {
+                        model[path] = contents;
+                    }
+                }
+            } else if (op < 92) {
+                compact();
+            } else {
+                Platform::writes_until_power_loss_ = -1;
+                console.reboot();
+            }
+        } catch (Platform::PowerLoss&) {
+            lost_power = true;
+        }
+        Platform::writes_until_power_loss_ = -1;
+
+        if (lost_power) {
+            const bool erased = Platform::erase_count_ not_eq erases;
+
+            // Sometimes cut power again, during recovery at boot.
+            bool double_fault = false;
+            if (rng.below(3) == 0) {
+                Platform::writes_until_power_loss_ = rng.below(200);
+                try {
+                    console.reboot();
+                } catch (Platform::PowerLoss&) {
+                    double_fault = true;
+                }
+                Platform::writes_until_power_loss_ = -1;
+            }
+            console.reboot();
+            auto seen = observe();
+
+            for (auto& [name, contents] : seen) {
+                if (name == path) {
+                    if (getenv("FUZZ_TRACE")) {
+                        std::cout << "  after cut: size " << contents.size()
+                                  << ", new size "
+                                  << (updated ? (int)updated->size() : -1)
+                                  << ", erased " << erased << std::endl;
+                    }
+                    if (not(had and contents == old) and
+                        not(updated and contents == *updated)) {
+                        return fuzz_fail("cut left torn file", seed, step, path);
+                    }
+                } else if (not model.count(name) or
+                           model[name] not_eq contents) {
+                    return fuzz_fail("cut changed another file",
+                                     seed,
+                                     step,
+                                     name.c_str());
+                }
+            }
+
+            for (auto& [name, contents] : model) {
+                bool may_vanish = erased or double_fault or
+                                  (name == path and op >= 55 and op < 70);
+                if (not seen.count(name) and not may_vanish) {
+                    return fuzz_fail("cut lost a file", seed, step, name.c_str());
+                }
+            }
+
+            model = seen;
+        }
+
+        const char* bad_path = nullptr;
+        if (auto err = fuzz_check(model, &bad_path)) {
+            return fuzz_fail(err, seed, step, bad_path);
+        }
+    }
+
+    Platform::save_media_wears_ = true;
+    return true;
+}
+
+
+
+bool fuzz_power_loss()
+{
+    if (auto seed = getenv("FUZZ_POWER_SEED")) {
+        return fuzz_power_run(atoi(seed),
+                              atoi(getenv("FUZZ_CAP")),
+                              atoi(getenv("FUZZ_WEARS")),
+                              atoi(getenv("FUZZ_STEPS")));
+    }
+
+    for (u32 seed = 1; seed <= 60; ++seed) {
+        if (not fuzz_power_run(
+                seed * 104729 + fuzz_base(),
+                seed % 2 ? 32000 : 64000,
+                seed % 3,
+                250)) {
+            Platform::save_media_wears_ = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+
+
+// Damages a valid image at random, then checks that booting and using the
+// filesystem neither crashes nor touches memory outside of the save media, and
+// that the filesystem works normally afterwards.
+static bool fuzz_corrupt_run(u32 seed)
+{
+    Rng rng{seed};
+    Platform::save_media_wears_ = rng.below(2);
+    make_blank_image(".regr_fz_blank", rng.below(2) ? 32000 : 64000);
+    Console console(".regr_fz_blank");
+
+    for (int i = 0; i < 40; ++i) {
+        auto path = fuzz_paths[rng.below(fuzz_path_count)];
+        if (rng.below(5) == 0) {
+            unlink_file(path);
+        } else {
+            auto data = to_vector(random_content(rng));
+            store_file_data(path, data, {.use_compression_ = rng.below(2) == 1});
+        }
+    }
+
+    auto& media = console.pfrm_->data_;
+    const u32 limit = std::min<u32>(end_offset + 64, media.size());
+    for (int i = 0, n = 1 + rng.below(4); i < n; ++i) {
+        u32 off = 8 + rng.below(limit - 8);
+        switch (rng.below(3)) {
+        case 0:
+            media[off] ^= 1 << rng.below(8);
+            break;
+        case 1:
+            media[off] = rng.next();
+            break;
+        default:
+            media[off] = rng.below(2) ? 0xff : 0x00;
+            break;
+        }
+    }
+
+    console.reboot();
+
+    std::vector<std::string> names;
+    walk([&](const char* name, u32) { names.push_back(name); });
+    for (auto& n : names) {
+        read_bytes_of(n.c_str());
+        walk_revisions(n.c_str(), [](const RevisionInfo&) {});
+        read_revision_of(n.c_str(), 1);
+    }
+    walk_deleted([](const char* name) { read_revision_of(name, 0); });
+
+    auto after = random_content(rng);
+    auto data = to_vector(after);
+    bool stored = store_file_data("/after.dat", data);
+    if (stored and read_bytes_of("/after.dat") not_eq after) {
+        return fuzz_fail("bad read after corruption", seed, 0, "/after.dat");
+    }
+    compact();
+    console.reboot();
+    if (stored and read_bytes_of("/after.dat") not_eq after) {
+        return fuzz_fail("bad read after reboot", seed, 0, "/after.dat");
+    }
+
+    if (end_offset not_eq expected_compacted_end() + gap_space) {
+        return fuzz_fail("log size accounting", seed, 0, nullptr);
+    }
+
+    if (Platform::bad_writes_ or Platform::oob_accesses_) {
+        return fuzz_fail("bad media access", seed, 0, nullptr);
+    }
+
+    Platform::save_media_wears_ = true;
+    return true;
+}
+
+
+
+bool fuzz_corruption()
+{
+    for (u32 seed = 1; seed <= 400; ++seed) {
+        if (not fuzz_corrupt_run(seed * 6151 + fuzz_base())) {
+            Platform::save_media_wears_ = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+
+
+static bool edge_fail(const char* what)
+{
+    std::cerr << what << std::endl;
+    return false;
+}
+
+
+
+bool edge_cases()
+{
+    const char* long_path = fuzz_paths[8];
+
+    {
+        make_blank_image(".regr_edge", 32000);
+        Console console(".regr_edge");
+
+        // Empty files.
+        Vector<char> empty;
+        if (not store_file_data("/empty", empty) or not file_exists("/empty") or
+            read_bytes_of("/empty").size() not_eq 0) {
+            return edge_fail("empty file");
+        }
+        if (not copy_file("/empty", "/empty2") or not file_exists("/empty2")) {
+            return edge_fail("copy of empty file");
+        }
+        console.reboot();
+        compact();
+        if (not file_exists("/empty") or not file_exists("/empty2")) {
+            return edge_fail("empty file lost");
+        }
+
+        // Revision paths that must not resolve.
+        auto data = to_vector(Bytes(100, 'L'));
+        store_file_data(long_path, data);
+        std::string past_max = std::string(long_path) + "XYZ;0";
+        const char* bad[] = {"/empty;",
+                             ";0",
+                             "/empty;-",
+                             "/empty;1",
+                             "/empty;-x",
+                             "/empty;-99999999999999999999",
+                             past_max.c_str()};
+        for (auto p : bad) {
+            if (read_bytes_of(p).size() or file_exists(p)) {
+                std::cerr << p << ": ";
+                return edge_fail("bad revision path resolved");
+            }
+        }
+
+        // Harmless no-ops.
+        unlink_file("/nonexistent");
+        unlink_file("/");
+        unlink_file("");
+        if (file_exists("") or file_exists("/")) {
+            return edge_fail("empty path exists");
+        }
+    }
+
+    {
+        // Fill the media, then make sure that failed stores change nothing.
+        Platform::save_media_wears_ = true;
+        make_blank_image(".regr_edge", 32000);
+        Console console(".regr_edge");
+
+        Model model;
+        for (int i = 0;; ++i) {
+            std::string path = "/fill/" + std::to_string(i);
+            Bytes contents(1000, 'a' + i % 26);
+            auto data = to_vector(contents);
+            if (not store_file_data(path.c_str(), data)) {
+                break;
+            }
+            model[path] = contents;
+        }
+
+        auto first = model.begin()->first;
+        auto big = to_vector(Bytes(5000, 'Z'));
+        if (store_file_data(first.c_str(), big)) {
+            return edge_fail("overwrite fit in a full filesystem?");
+        }
+
+        const char* bad_path = nullptr;
+        if (auto err = fuzz_check(model, &bad_path)) {
+            return edge_fail(err);
+        }
+        console.reboot();
+        if (auto err = fuzz_check(model, &bad_path)) {
+            return edge_fail(err);
+        }
+
+        for (auto& [name, contents] : model) {
+            unlink_file(name.c_str());
+        }
+        compact();
+        if (end_offset not_eq log_begin()) {
+            return edge_fail("space not reclaimed");
+        }
+    }
+
+    {
+        // Files too large for the record's 16 bit length field.
+        make_blank_image(".regr_edge", 140000);
+        Console console(".regr_edge");
+        auto contents = Bytes(70000, 'k');
+        auto data = to_vector(contents);
+        if (store_file_data("/huge", data) and
+            read_bytes_of("/huge") not_eq contents) {
+            return edge_fail("oversized file stored incorrectly");
+        }
+    }
+
+    {
+        // A record that ends exactly at the end of the save media. Valid as
+        // far as initialize() is concerned, but leaves no room after it.
+        make_blank_image(".regr_edge", 32000);
+        {
+            Console console(".regr_edge");
+            auto& media = console.pfrm_->data_;
+            const u32 at = log_begin();
+            const u16 length = media.size() - at - sizeof(Record) - 2;
+            u8 crc8 = 0;
+            for (u32 i = 0; i < length; ++i) {
+                media[at + sizeof(Record) + 2 + i] = 0;
+                crc8 = crc8_table[0 ^ crc8];
+            }
+            media[at + 2] = crc8;
+            media[at + 3] = 0;
+            media[at + 4] = 0;
+            media[at + 5] = 2;
+            media[at + 6] = length & 0xff;
+            media[at + 7] = length >> 8;
+            media[at + 8] = '/';
+            media[at + 9] = 'f';
+            console.reboot();
+
+            auto small = to_vector(Bytes(10, 's'));
+            store_file_data("/g", small);
+            if (Platform::bad_writes_ or Platform::oob_accesses_) {
+                return edge_fail("store past the end of the save media");
+            }
+        }
+    }
+
+    {
+        // An empty file whose padding flag got set.
+        make_blank_image(".regr_edge", 32000);
+        Console console(".regr_edge");
+        Vector<char> empty;
+        store_file_data("/e", empty);
+        console.pfrm_->data_[log_begin() + 3] |=
+            Record::FileInfo::Flags0::has_end_padding;
+        console.reboot();
+
+        Vector<char> out;
+        read_file_data("/e", out);
+        if (out.size() not_eq 0) {
+            return edge_fail("padded empty record read wrong");
+        }
+        walk([](const char* name, u32) {
+            Vector<char> v;
+            read_file_data(name, v);
+        });
+    }
+
+    return Platform::bad_writes_ == 0 and Platform::oob_accesses_ == 0;
+}
+
+
+
 using Snapshot = std::map<std::string, std::vector<char>>;
 
 static Snapshot snapshot()
@@ -2415,6 +3371,16 @@ void regression()
 
     std::cout << "starting fs regression...\n" << std::endl;
 
+    if (getenv("FUZZ_POWER_SEED")) {
+        fuzz_power_loss();
+        return;
+    }
+
+    if (getenv("EDGE_ONLY")) {
+        puts(edge_cases() ? "[passed]" : "[failed]");
+        return;
+    }
+
 #define TEST_CASE(PROC)                                                        \
     reset();                                                                   \
     std::cout << "running: " #PROC "... \n";                                   \
@@ -2437,6 +3403,11 @@ void regression()
     TEST_CASE(revision_paths);
     TEST_CASE(retained_revisions_test);
     TEST_CASE(compaction_power_loss);
+    TEST_CASE(vector_refill);
+    TEST_CASE(edge_cases);
+    TEST_CASE(fuzz_model);
+    TEST_CASE(fuzz_power_loss);
+    TEST_CASE(fuzz_corruption);
 
     puts("");
     std::cout << pass_count << " tests passed" << std::endl;
