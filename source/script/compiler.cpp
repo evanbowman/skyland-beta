@@ -498,12 +498,9 @@ TOP:
                        "instead");
     } else if (code->type() == Value::Type::symbol) {
 
+        int argn = 0;
         if (code->symbol().name()[0] == '$' and
-            code->symbol().name()[1] not_eq 'V') {
-            s32 argn = 0;
-            for (u32 i = 1; code->symbol().name()[i] not_eq '\0'; ++i) {
-                argn = argn * 10 + (code->symbol().name()[i] - '0');
-            }
+            parse_arg_index(code->symbol().name() + 1, argn)) {
 
             switch (argn) {
             case 0:
@@ -519,8 +516,14 @@ TOP:
                 break;
 
             default:
-                append<instruction::PushSmallInteger>(ctx, buffer, write_pos)
-                    ->value_ = argn;
+                if (argn < 128) {
+                    append<instruction::PushSmallInteger>(
+                        ctx, buffer, write_pos)
+                        ->value_ = argn;
+                } else {
+                    append<instruction::PushInteger>(ctx, buffer, write_pos)
+                        ->value_.set(argn);
+                }
                 append<instruction::Arg>(ctx, buffer, write_pos);
                 break;
             }

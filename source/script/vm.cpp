@@ -538,7 +538,7 @@ TOP:
                 push_op(make_error(
                     ::format<48>("non-symbol % passed to set!", sym).c_str()));
             } else {
-                push_op(set_var(sym, v, false));
+                push_op(set_var(sym, v, not is_strict_mode()));
             }
             break;
         }
@@ -572,6 +572,11 @@ TOP:
             if (get_op0()->type() not_eq lisp::Value::Type::promise) {
                 pop_op();
                 push_op(make_error("await expects a promise value!"));
+            } else if (get_op_count() > 255) {
+                // The suspended operand stack must fit in a promise.
+                pop_op();
+                push_op(make_error("await failed: operand stack too deep"));
+                goto RETURN;
             } else {
                 Value* agitant = L_NIL;
                 if (vm_can_suspend(agitant)) {
@@ -603,7 +608,7 @@ TOP:
             auto index = inst->symtab_index_.get();
             auto v = get_op0();
             Protected sym(make_symtab_symbol(index));
-            auto result = set_var(sym, v, false);
+            auto result = set_var(sym, v, not is_strict_mode());
             pop_op(); // v
             push_op(result);
             break;
@@ -616,7 +621,7 @@ TOP:
             Protected sym(make_symtab_symbol(index));
             Protected lat = get_var(sym);
             lat = make_cons(v, lat);
-            auto result = set_var(sym, lat, false);
+            auto result = set_var(sym, lat, not is_strict_mode());
             pop_op(); // v
             push_op(result);
             break;
@@ -627,7 +632,7 @@ TOP:
             auto v = get_op0();
             Protected sym(make_symbol(inst->ptr_.get(),
                                       Symbol::ModeBits::stable_pointer));
-            auto result = set_var(sym, v, false);
+            auto result = set_var(sym, v, not is_strict_mode());
             pop_op(); // v
             push_op(result);
             break;
@@ -642,7 +647,7 @@ TOP:
             Protected sym(
                 make_symbol(name.c_str(), Symbol::ModeBits::stable_pointer));
             auto v = get_op0();
-            auto result = set_var(sym, v, false);
+            auto result = set_var(sym, v, not is_strict_mode());
             pop_op(); // v
             push_op(result);
             break;

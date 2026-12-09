@@ -82,7 +82,8 @@
 
 
 (assert-v (error? (let ((foo 2)) (global 'foo))))
-(assert-v (error? ((lambda () (setq a 5)))))
+;; NOTE: compute the symbol, so that the linter doesn't reject this file.
+(assert-v (error? ((lambda () (set (symbol "a") 5)))))
 
 
 (defn enter-stress-gc-mode ()
@@ -1219,6 +1220,53 @@
  ((compile (lambda () (let (((a . b) '(1 2 3)) ((c d e) '(4 5 6))) (+ a b c)))))
  "failed to destructure '(1 2 3) into pair!")
 
+
+(end-test)
+
+
+(begin-test "robustness")
+
+;; Each of these used to crash, hang, or corrupt the interpreter. Malformed
+;; code is passed through read, so that the linter doesn't reject this file.
+(assert-eq "llo world" (slice "hello world" 2))
+(assert-eq nil ((lambda () $40)))
+(assert-eq nil ((compile (lambda () $40))))
+(assert-v (error? (eval (read "(+ 1 . 2)"))))
+(assert-v (error? (eval (read "(let (x) 1)"))))
+(assert-v (error? (eval (read "(let ((x 1) . 5) x)"))))
+(assert-v (error? (eval (read "(foreach (lambda (x) x) 5)"))))
+(assert-v (error? (eval 'foo (wrap 5 'env))))
+(assert-v (error? (eval 'foo (wrap '(5 6) 'env))))
+(assert-eq 3 (eval 'foo (wrap '(((foo . 3))) 'env)))
+(assert-v (error? (eval (cons 'list (range 40)))))
+(assert-eq 32 (length (eval (cons 'list (range 32)))))
+(assert-v (error? (eval (list 'let (map (lambda (n) (list 'x n)) (range 40)) 1))))
+(assert-eq 32 (length (sort (range 32) (lambda (a b) 1))))
+(assert-eq '(1 2 3 4) (sort '(3 1 4 2) <))
+(assert-eq "0xffffffff" (hex -1))
+(assert-v (error? (fill -1 0)))
+(assert-v (equal (wrap 1 'zz) (wrap 1 'zz)))
+(assert-v (not (equal (wrap 1 'zz) (wrap 2 'zz))))
+(assert-v (error? (require-args (lambda () 1) 16)))
+
+;; Correctness fixes.
+(assert-eq 1.0 (- 1.5 1/2))
+(assert-v (error? (- 1.5 "a")))
+(assert-v (error? (read "1/0")))
+(assert-v (error? (set (symbol "robustness-undefined-var") 1)))
+(assert-v (not (bound? 'robustness-undefined-var)))
+
+;; Reader and linter.
+(assert-v (error? (read "12ab")))
+(assert-v (error? (car (read "(12ab 3)"))))
+(assert-eq 255 (read "0xff"))
+(assert-v (error? (lint '(let ((x)) x))))
+(assert-v (error? (lint '(+ 1 . 2))))
+(assert-v (error? (lint (cons 'list (range 33)))))
+(assert-eq nil (lint (cons 'list (range 32))))
+(assert-v (error? (lint (read "(list 1 12ab)"))))
+(assert-eq nil (lint '(lambda (a (b . int) . rest) (list a b rest))))
+(assert-eq nil (lint '(let (((a . b) (cons 1 2))) (+ a b))))
 
 (end-test)
 

@@ -70,4 +70,23 @@ Optional<u16> get_symtab_index(Symbol& sym);
 Optional<u16> get_symtab_index(const char* string);
 
 
+// Parses the digits of an argument reference symbol, e.g. the "12" in $12 or
+// $V12. Fails unless str is one or more decimal digits.
+inline bool parse_arg_index(const char* str, int& out)
+{
+    if (*str == '\0') {
+        return false;
+    }
+    int result = 0;
+    for (; *str not_eq '\0'; ++str) {
+        if (*str < '0' or *str > '9' or result > 9999) {
+            return false;
+        }
+        result = result * 10 + (*str - '0');
+    }
+    out = result;
+    return true;
+}
+
+
 } // namespace lisp

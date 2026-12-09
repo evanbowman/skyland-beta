@@ -226,7 +226,11 @@ Optional<T> read_mem(Vector<char>::Iterator& it, Vector<char>::Iterator end)
 }
 
 
+// Returns the size of the function's bytecode, or zero if the bytecode is
+// malformed, runs past the end of the file, or would not fit in a bytecode
+// buffer.
 u32 parse_and_link_bytecode(Vector<char>::Iterator it,
+                            Vector<char>::Iterator end,
                             ObjectFile::RelocationTable& relocation_table,
                             bool relocatable)
 {
@@ -234,12 +238,33 @@ u32 parse_and_link_bytecode(Vector<char>::Iterator it,
 
     int depth = 0;
     auto hdr = it;
+
+    auto available = [&](u32 n) {
+        auto probe = hdr;
+        for (u32 i = 0; i < n; ++i) {
+            if (probe == end) {
+                return false;
+            }
+            ++probe;
+        }
+        return true;
+    };
+
     while (true) {
+        if (hdr == end) {
+            return 0;
+        }
         auto op = *hdr;
         if (op == instruction::PushString::op()) {
             instruction::PushString ps;
+            if (not available(sizeof ps)) {
+                return 0;
+            }
             for (u32 i = 0; i < sizeof ps; ++i) {
                 ((u8*)&ps)[i] = *(hdr++);
+            }
+            if (not available(ps.length_)) {
+                return 0;
             }
             auto appended_len = ps.length_;
             while (appended_len) {
@@ -251,6 +276,9 @@ u32 parse_and_link_bytecode(Vector<char>::Iterator it,
             instruction::Header h;
             h.op_ = op;
             auto sz = instruction::instruction_size(h);
+            if (sz == 0 or not available(sz)) {
+                return 0;
+            }
             bc_size += sz;
 
             if (relocatable) {
@@ -278,6 +306,11 @@ u32 parse_and_link_bytecode(Vector<char>::Iterator it,
                 --sz;
             }
         }
+
+        if (bc_size > SCRATCH_BUFFER_SIZE) {
+            return 0;
+        }
+
         switch (op) {
         case instruction::PushLambda::op():
             ++depth;
@@ -415,7 +448,11 @@ bool ObjectFile::disassemble(Vector<char>& bytes,
             return false;
         }
 
-        auto bc_size = parse_and_link_bytecode(it, reloc_table, relocatable);
+        auto bc_size =
+            parse_and_link_bytecode(it, bytes.end(), reloc_table, relocatable);
+        if (bc_size == 0) {
+            return false;
+        }
 
         auto name = resolve_name(def_header->sym_.get());
         for (int j = 0; j < 30; ++j) {
@@ -530,8 +567,12 @@ Value* ObjectFile::load(const Fingerprint& f, const char* path)
         const auto sym_index = link_symbol(
             def_header->sym_.get(), relocation_table_, relocatable_);
 
-        auto bc_size =
-            parse_and_link_bytecode(it, relocation_table_, relocatable_);
+        auto bc_size = parse_and_link_bytecode(
+            it, bytes_.end(), relocation_table_, relocatable_);
+        if (bc_size == 0) {
+            return make_error(
+                ::format("malformed bytecode in object file (%)", path));
+        }
 
         // Check we have enough bytes remaining in the file
         // (avoid walking past end in the copy loop)

@@ -4340,7 +4340,8 @@ void Platform::fatal(const char* msg)
         (*::unrecoverrable_error_callback)(&*msg);
     }
 
-    if (extensions.has_startup_opt("--regression")) {
+    if (extensions.has_startup_opt("--regression") or
+        extensions.has_startup_opt("--validate-scripts")) {
         exit(EXIT_FAILURE);
     }
 

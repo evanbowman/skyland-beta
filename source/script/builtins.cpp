@@ -201,6 +201,10 @@ Value* builtin_require_args(int argc)
     L_EXPECT_OP(1, function);
     L_EXPECT_OP(0, integer);
 
+    if (L_LOAD_INT(0) < 0 or L_LOAD_INT(0) > 15) {
+        return make_error("require-args count must be between 0 and 15");
+    }
+
     lisp::Protected result(L_NIL);
     result = alloc_value();
     result->function() = get_op1()->function();
@@ -402,7 +406,7 @@ Value* builtin_slice(int argc)
 
     } else if (get_op(seq)->type() == Value::Type::string) {
 
-        auto inp_str = L_LOAD_STRING(2);
+        auto inp_str = L_LOAD_STRING(seq);
         auto builder = allocate<StringBuffer<2000>>("lispslice");
 
         int index = 0;
@@ -415,12 +419,12 @@ Value* builtin_slice(int argc)
                 return true;
             },
             inp_str,
-            get_op(2)->string().len_);
+            get_op(seq)->string().len_);
 
         return make_string(builder->c_str());
 
     } else {
-        L_EXPECT_OP(2, cons);
+        L_EXPECT_OP(seq, cons);
         return L_NIL;
     }
 }
@@ -630,6 +634,21 @@ Value* builtin_add(int argc)
 }
 
 
+static bool to_float(Value* v, Float::ValueType& out)
+{
+    if (v->type() == Value::Type::fp) {
+        out = v->fp().value_;
+        return true;
+    }
+    s32 num, div;
+    if (not to_rational(v, num, div)) {
+        return false;
+    }
+    out = (Float::ValueType)num / div;
+    return true;
+}
+
+
 Value* builtin_subtract(int argc)
 {
     if (argc == 1) {
@@ -651,14 +670,10 @@ Value* builtin_subtract(int argc)
     if (get_op0()->type() == Value::Type::fp ||
         get_op1()->type() == Value::Type::fp) {
 
-        Float::ValueType op0 =
-            (get_op0()->type() == Value::Type::fp)
-                ? get_op0()->fp().value_
-                : (Float::ValueType)get_op0()->integer().value_;
-        Float::ValueType op1 =
-            (get_op1()->type() == Value::Type::fp)
-                ? get_op1()->fp().value_
-                : (Float::ValueType)get_op1()->integer().value_;
+        Float::ValueType op0, op1;
+        if (not to_float(get_op0(), op0) or not to_float(get_op1(), op1)) {
+            return make_error("arguments must be numeric");
+        }
 
         return L_FP(op1 - op0);
     }
@@ -736,24 +751,10 @@ Value* builtin_divide(int argc)
     if (get_op0()->type() == Value::Type::fp ||
         get_op1()->type() == Value::Type::fp) {
 
-        float divisor, dividend;
-
-        // Convert divisor to float
-        if (get_op0()->type() == Value::Type::fp) {
-            divisor = get_op0()->fp().value_;
-        } else {
-            s32 num = 1, div = 1;
-            to_rational(get_op0(), num, div);
-            divisor = (float)num / (float)div; // Cast BOTH to float
-        }
-
-        // Convert dividend to float
-        if (get_op1()->type() == Value::Type::fp) {
-            dividend = get_op1()->fp().value_;
-        } else {
-            s32 num = 1, div = 1;
-            to_rational(get_op1(), num, div);
-            dividend = (float)num / (float)div; // Cast BOTH to float
+        Float::ValueType divisor, dividend;
+        if (not to_float(get_op0(), divisor) or
+            not to_float(get_op1(), dividend)) {
+            return make_error("arguments must be numeric");
         }
 
         if (divisor == 0.0f) {
@@ -1054,7 +1055,7 @@ Value* builtin_hex(int argc)
 {
     L_EXPECT_OP(0, integer);
     const char* hex = "0123456789abcdef";
-    auto v = L_LOAD_INT(0);
+    u32 v = L_LOAD_INT(0);
     Buffer<char, 8> stack;
     while (v) {
         stack.push_back(hex[v & 0xf]);
@@ -1243,13 +1244,52 @@ Value* builtin_sort(int argc)
     using TempBuffer = Buffer<Value*, 509, false>;
     auto buf = allocate_fast<TempBuffer>("sort-buffer");
 
-    l_foreach(get_op1(), [&buf](Value* v) { buf->push_back(v); });
+    bool overflow = false;
+    l_foreach(get_op1(), [&](Value* v) {
+        if (not buf->push_back(v)) {
+            overflow = true;
+        }
+    });
+    if (overflow) {
+        return make_error(
+            ::format<64>("sort: list too long (max %)", buf->capacity()));
+    }
 
-    std::sort(buf->begin(), buf->end(), compare);
+    // NOTE: std::sort reads out of bounds when given a comparator that is not a
+    // strict weak ordering, and the comparator here is arbitrary lisp
+    // code. Bottom-up merge sort never indexes outside of its runs.
+    auto tmp = allocate_fast<TempBuffer>("sort-buffer-2");
+    const int n = buf->size();
+    for (int i = 0; i < n; ++i) {
+        tmp->push_back(nullptr);
+    }
+    Value** src = &*buf->begin();
+    Value** dst = &*tmp->begin();
+    for (int width = 1; width < n; width *= 2) {
+        for (int lo = 0; lo < n; lo += 2 * width) {
+            const int mid = std::min(lo + width, n);
+            const int hi = std::min(lo + 2 * width, n);
+            int l = lo, r = mid, out = lo;
+            while (l < mid and r < hi) {
+                if (compare(src[r], src[l])) {
+                    dst[out++] = src[r++];
+                } else {
+                    dst[out++] = src[l++];
+                }
+            }
+            while (l < mid) {
+                dst[out++] = src[l++];
+            }
+            while (r < hi) {
+                dst[out++] = src[r++];
+            }
+        }
+        std::swap(src, dst);
+    }
 
     ListBuilder result;
-    for (Value* v : *buf) {
-        result.push_back(v);
+    for (int i = 0; i < n; ++i) {
+        result.push_back(src[i]);
     }
 
     return result.result();
@@ -1362,8 +1402,8 @@ Value* builtin_map(int argc)
     // someone might try to call this with more than six inputs...
     Buffer<Value*, 6, false> inp_lats;
 
-    if (argc < static_cast<int>(inp_lats.size())) {
-        return get_nil(); // TODO: return error
+    if (argc - 1 > static_cast<int>(inp_lats.capacity())) {
+        return make_error("too many lists passed to map");
     }
 
     for (int i = 0; i < argc - 1; ++i) {
@@ -1496,6 +1536,10 @@ Value* builtin_length(int argc)
 Value* builtin_fill(int argc)
 {
     L_EXPECT_OP(1, integer);
+
+    if (get_op1()->integer().value_ < 0) {
+        return make_error("fill expects a non-negative count");
+    }
 
     auto result = make_list(get_op1()->integer().value_);
     for (int i = 0; i < get_op1()->integer().value_; ++i) {

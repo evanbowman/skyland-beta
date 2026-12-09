@@ -115,6 +115,7 @@ struct StringInternTable
 
 
 const char* intern(const char* string);
+static const char* find_intern(const char* string);
 
 
 void Function::Signature::reset()
@@ -578,22 +579,20 @@ static bool globals_tree_insert(Value* key, Value* value, bool define_var)
 
         auto inp_key = key->symbol().unique_id();
 
+        if (inp_key not_eq TKEY(pt) and not define_var) {
+            return false;
+        }
+
         if (inp_key < TKEY(pt)) {
             auto kvp = make_tree_kvp(inp_key, value);
             auto node = make_tree_branch(kvp, LST(pt), pt);
             SLST(pt, get_nil());
             L_CTX.globals_tree_ = node;
-            if (not define_var) {
-                return false;
-            }
         } else if (inp_key > TKEY(pt)) {
             auto kvp = make_tree_kvp(inp_key, value);
             auto node = make_tree_branch(kvp, pt, RST(pt));
             SRST(pt, get_nil());
             L_CTX.globals_tree_ = node;
-            if (not define_var) {
-                return false;
-            }
         } else {
             pt->tree_branch().pair()->tree_kvp().set_value(value);
             pt->tree_branch().pair()->tree_kvp().cached_builtin_ = 0;
@@ -760,7 +759,7 @@ Value* get_arg(u16 n)
 {
     auto br = L_CTX.arguments_break_loc_;
     auto argc = L_CTX.current_fn_argc_;
-    if (br >= ((argc - 1) - n)) {
+    if (n < argc and br >= ((argc - 1) - n)) {
         return (*L_CTX.operand_stack_)[br - ((argc - 1) - n)];
     } else {
         return get_nil();
@@ -817,7 +816,7 @@ Value* dcompr(CompressedPtr ptr)
 
 int length(Value* lat)
 {
-    if (lat->type() == Value::Type::nil) {
+    if (lat->type() not_eq Value::Type::cons) {
         return 0;
     }
 
@@ -1470,6 +1469,9 @@ Value* make_bytecode_function(Value* bytecode)
 
 Value* make_ratio(s32 num, s32 div)
 {
+    if (div == 0) {
+        return make_error("division by zero");
+    }
     reduce_fraction(num, div);
     Protected numerator(make_integer(num));
     if (div == 1) {
@@ -1926,6 +1928,13 @@ std::pair<Value*, int> store_string(const char* string, u32 len)
 Value* make_string(const char* string)
 {
     auto len = PLATFORM.strlen(string);
+
+    // String memory is bump-allocated from databuffers, and a string must fit,
+    // with its null terminator, within a single buffer.
+    static constexpr u32 max_len = SCRATCH_BUFFER_SIZE - 2;
+    if (len > max_len) {
+        len = max_len;
+    }
 
     if (len == 0) {
         return make_string_from_literal("");
@@ -2711,6 +2720,12 @@ void lint_push_arg_error(Value* expr, Value* fn, int arg, u8 exp)
 void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list);
 
 
+// The interpreter gathers call arguments and let bindings into fixed-size
+// buffers (see eval_iter_start).
+static constexpr int max_call_args = 32;
+static constexpr int max_let_bindings = 32;
+
+
 bool lint_check_let_bindings(Value* expr,
                              Value*& variable_list,
                              lisp::Protected& gvar_list)
@@ -2720,6 +2735,7 @@ bool lint_check_let_bindings(Value* expr,
         return false;
     }
     auto bindings = get_list(expr, 1);
+    int binding_count = 0;
     while (bindings not_eq L_NIL) {
         if (bindings->type() not_eq Value::Type::cons) {
             push_op(make_error("invalid let binding list"));
@@ -2728,6 +2744,14 @@ bool lint_check_let_bindings(Value* expr,
         auto binding = bindings->cons().car();
         if (not is_list(binding)) {
             push_op(make_error("invalid let binding list"));
+            return false;
+        }
+        if (length(binding) < 2) {
+            push_error("let binding % missing value", binding);
+            return false;
+        }
+        if (++binding_count > max_let_bindings) {
+            push_error("too many bindings in let (max %)", max_let_bindings);
             return false;
         }
         auto sym = get_list(binding, 0);
@@ -2805,6 +2829,7 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
 
     bool is_special_form = false;
     bool is_let = false;
+    bool is_lambda = false;
 
     switch (expr->type()) {
     case Value::Type::symbol:
@@ -2814,8 +2839,22 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
         }
         break;
 
+    case Value::Type::error:
+        // e.g. an invalid number literal; the reader leaves the error in the
+        // code in place of the expression.
+        push_op(expr);
+        return;
+
     case Value::Type::cons:
-        if (is_list(expr)) {
+        if (not is_list(expr)) {
+            auto head = expr->cons().car();
+            if (not(head->type() == Value::Type::symbol and
+                    (str_eq(head->symbol().name(), "'") or
+                     str_eq(head->symbol().name(), "`")))) {
+                push_error("improper list in code: %", expr);
+                return;
+            }
+        } else {
             auto fn_sym = get_list(expr, 0);
             if (fn_sym->type() == Value::Type::cons and is_list(fn_sym)) {
                 lint(fn_sym, variable_list, gvar_list);
@@ -2914,6 +2953,7 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                         args = args->cons().cdr();
                     }
                     is_special_form = true;
+                    is_lambda = true;
                 } else if (str_eq(name, "while")) {
                     // (while cond [body...])
                     if (length(expr) < 2) {
@@ -2985,6 +3025,11 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
 
 
             if (not is_special_form) {
+                if (length(expr) - 1 > max_call_args) {
+                    push_error("too many arguments in call (max %)",
+                               max_call_args);
+                    return;
+                }
                 auto cv = expr->cons().car();
                 if (not lint_find_variable(cv, variable_list, gvar_list)) {
                     push_error("invalid variable access: %", cv);
@@ -2998,11 +3043,13 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                             return;
                         }
                         auto set_sym = get_list(expr, 1);
-                        if (set_sym->type() == Value::Type::cons) {
-                            // The thing being set should be a quoted pair,
-                            // unless a variable is passed to set, which is also
-                            // entirely possible (and cannot easily be verified
-                            // by the linter).
+                        // Only quoted symbols can be checked; the symbol could
+                        // also come from a variable or a function call.
+                        if (set_sym->type() == Value::Type::cons and
+                            set_sym->cons().car()->type() ==
+                                Value::Type::symbol and
+                            str_eq(set_sym->cons().car()->symbol().name(),
+                                   "'")) {
                             set_sym = set_sym->cons().cdr();
                             if (set_sym->type() not_eq Value::Type::symbol) {
                                 push_op(make_error("setq expects symbol!"));
@@ -3039,6 +3086,8 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                     }
                 }
                 expr = expr->cons().cdr();
+            } else if (is_lambda) {
+                expr = expr->cons().cdr(); // arglist isn't code
             }
 
             while (expr not_eq L_NIL) {
@@ -3463,7 +3512,9 @@ void Symbol::set_name(const char* name)
 
     case ModeBits::small: {
         char* ptr = data_.small_name_;
-        memset(ptr, '\0', buffer_size + 1);
+        // NOTE: unique_id() reads the whole union, which is wider than
+        // small_name_ on 64-bit hosts.
+        memset(&data_, '\0', sizeof(data_));
         for (u32 i = 0; i < buffer_size; ++i) {
             if (*name not_eq '\0') {
                 ptr[i] = *(name++);
@@ -3874,8 +3925,12 @@ int gc()
     }
     gc_running = true;
 
-    if (value_remaining_count) {
-        l_foreach(get_var("--autoload-symbols"), [](Value* sym) {
+    // NOTE: don't use get_var() here; it allocates, and may run lisp code via
+    // --on-autoload.
+    auto autoload_id = find_intern("--autoload-symbols");
+    auto autoload_syms = autoload_id ? globals_tree_find(autoload_id) : nullptr;
+    if (autoload_syms) {
+        l_foreach(autoload_syms, [](Value* sym) {
             if (sym->type() == Value::Type::symbol) {
                 auto uid = sym->symbol().unique_id();
                 if (globals_tree_find(uid)) {
@@ -3958,7 +4013,8 @@ template <typename T> u32 read_array(T& code, int offset)
             return i;
 
         case '\0':
-            push_reader_error(code, i, Error::Code::mismatched_parentheses);
+            push_reader_error(
+                code, offset + i, Error::Code::mismatched_parentheses);
             return i;
 
         case ';':
@@ -4039,8 +4095,7 @@ template <typename T> u32 read_list(T& code, int offset)
 
         case '\0':
             pop_op();
-            push_reader_error(
-                code, pos - offset, Error::Code::mismatched_parentheses);
+            push_reader_error(code, pos, Error::Code::mismatched_parentheses);
             return pos - offset;
 
         case '.': {
@@ -4050,8 +4105,9 @@ template <typename T> u32 read_list(T& code, int offset)
             }
             ++pos;
             if (dotted_pair or tail == nullptr) {
+                pop_op(); // head (or placeholder)
                 push_reader_error(
-                    code, pos - offset, Error::Code::mismatched_parentheses);
+                    code, pos, Error::Code::mismatched_parentheses);
                 return pos - offset;
             }
             dotted_pair = true;
@@ -4064,8 +4120,9 @@ template <typename T> u32 read_list(T& code, int offset)
         default:
         ELEMENT:
             if (dotted_pair) {
+                pop_op(); // head
                 push_reader_error(
-                    code, pos - offset, Error::Code::mismatched_parentheses);
+                    code, pos, Error::Code::mismatched_parentheses);
                 return pos - offset;
             }
             pos += read_impl(code, pos);
@@ -4124,7 +4181,8 @@ template <typename T> u32 read_string(T& code, int offset)
 
         if (current == '\0' or i == SCRATCH_BUFFER_SIZE - 1) {
             // FIXME: correct error code.
-            push_reader_error(code, i, Error::Code::mismatched_parentheses);
+            push_reader_error(
+                code, offset + i, Error::Code::mismatched_parentheses);
             return i;
         }
 
@@ -4198,7 +4256,7 @@ template <typename T> u32 read_symbol(T& code, int offset)
     // scripts can be externally pre-processed to replace symbol strings with a
     // numerical references to a line in the game's symbol file, prefixed by a
     // '#' character. See lisp_symtab.dat and tools/encode_files.py.
-    if (first == '#' and not sym_terminator[code[offset + 1]] and
+    if (first == '#' and not sym_terminator[(u8)code[offset + 1]] and
         bound_context->external_symtab_contents_) {
         u32 symtab_index = 0;
         ++i;
@@ -4207,7 +4265,7 @@ template <typename T> u32 read_symbol(T& code, int offset)
             symtab_index = symtab_index * 10 + c - '0';
             ++i;
             c = code[offset + i];
-        } while (not sym_terminator[c]);
+        } while (not sym_terminator[(u8)c]);
 
         u32 symtab_offset = 32 * symtab_index;
         if (symtab_offset >= bound_context->external_symtab_size_) {
@@ -4339,6 +4397,7 @@ template <typename T> static u32 read_number(T& code, int offset)
     int i = 0;
     int slash = -1;
     bool is_fp = false;
+    const bool is_hex = code[offset] == '0' and code[offset + 1] == 'x';
 
     while (true) {
         const char c = code[offset + i];
@@ -4357,11 +4416,20 @@ template <typename T> static u32 read_number(T& code, int offset)
                 break;
             is_fp = true;
             ++i;
-        } else if (c == 'x' or (u8)(c - 'a') < 6) {
+        } else if (is_hex and ((c == 'x' and i == 1) or (u8)(c - 'a') < 6)) {
             ++i;
         } else {
             break;
         }
+    }
+
+    if (not sym_terminator[(u8)code[offset + i]]) {
+        const int start = offset;
+        while (not sym_terminator[(u8)code[offset + i]]) {
+            ++i;
+        }
+        push_reader_error(code, start, Error::Code::invalid_syntax);
+        return i;
     }
 
     if (slash >= 0) {
@@ -4439,7 +4507,8 @@ static void macroexpand()
 
     auto lat = get_op0();
 
-    if (lat->cons().car()->type() == Value::Type::symbol) {
+    if (lat->type() == Value::Type::cons and
+        lat->cons().car()->type() == Value::Type::symbol) {
 
         for (auto& mcr : L_CTX.macros_) {
             // if Symbol matches?
@@ -4852,8 +4921,8 @@ static void eval_quasiquote(Value* code)
             code = code->cons().cdr();
 
             if (code == get_nil()) {
-                push_op(make_error(Error::Code::invalid_syntax,
-                                   make_string("extraneous unquote")));
+                Protected msg(make_string("extraneous unquote"));
+                push_op(make_error(Error::Code::invalid_syntax, msg));
                 return;
             }
 
@@ -4936,11 +5005,22 @@ void Promise::store_eval_frame(int slot, const EvalFrame& frame)
 
 
 
+// The promise stores its frame counts in u8 fields, and copies each stack into
+// a single databuffer.
+static constexpr u32 max_suspend_eval_frames =
+    std::min<u32>(SCRATCH_BUFFER_SIZE / sizeof(EvalFrame), 255);
+static constexpr u32 max_suspend_operands =
+    std::min<u32>(SCRATCH_BUFFER_SIZE / sizeof(Value*), 255);
+
+
 void setup_promise(Promise& pr, EvalStack& eval_stack)
 {
-    static_assert(sizeof(Context::OperandStack) <= SCRATCH_BUFFER_SIZE);
-    // NOTE: checked in can_suspend instead.
-    // static_assert(sizeof(EvalFrame) * 256 < SCRATCH_BUFFER_SIZE);
+    // NOTE: can_suspend() and the vm's await instruction refuse to suspend
+    // with stacks this deep, but the vm cannot see the eval stack.
+    if (eval_stack.size() > max_suspend_eval_frames or
+        L_CTX.operand_stack_->size() > max_suspend_operands) {
+        PLATFORM.fatal("await: stack too deep to suspend execution");
+    }
 
     pr.operand_stack_ = compr(make_databuffer("op-stack-copy", false));
     pr.eval_stack_ = compr(make_databuffer("ev-stack-copy", false));
@@ -5008,15 +5088,13 @@ void resolve_promise(Value* pr, Value* result)
 
 bool can_suspend(EvalStack& eval_stack, StringBuffer<48>& agitant)
 {
-    static const u32 max_eval_suspend_stack =
-        SCRATCH_BUFFER_SIZE / sizeof(EvalFrame);
-
-    if (eval_stack.size() > max_eval_suspend_stack) {
+    // NOTE: push_suspend() adds one frame before saving the eval stack.
+    if (eval_stack.size() + 1 > max_suspend_eval_frames) {
         agitant = "eval stack too deep";
         return false;
     }
 
-    if (L_CTX.operand_stack_->size() > 255) {
+    if (L_CTX.operand_stack_->size() > max_suspend_operands) {
         agitant = "operand stack too deep";
         return false;
     }
@@ -5098,20 +5176,33 @@ eval_iter_start(EvalFrame& frame, EvalStack& eval_stack)
                 }
 
                 auto bindings = let_code->cons().car();
-                int binding_count = length(bindings);
 
-                eval_stack.push_back({.expr_ = code,
-                                      .state_ = EvalFrame::let_install_bindings,
-                                      .install_let_ = {binding_count}});
-
-                Buffer<Value*, 32, false> binding_exprs;
-                auto b = bindings;
-                while (b != get_nil()) {
+                Buffer<Value*, max_let_bindings, false> binding_exprs;
+                for (auto b = bindings; b not_eq get_nil();
+                     b = b->cons().cdr()) {
+                    if (b->type() not_eq Value::Type::cons) {
+                        push_error("improper binding list in let: %", bindings);
+                        return;
+                    }
                     auto binding = b->cons().car();
-                    auto value_expr = binding->cons().cdr()->cons().car();
-                    binding_exprs.push_back(value_expr);
-                    b = b->cons().cdr();
+                    if (binding->type() not_eq Value::Type::cons or
+                        binding->cons().cdr()->type() not_eq
+                            Value::Type::cons) {
+                        push_error("invalid let binding %", binding);
+                        return;
+                    }
+                    if (not binding_exprs.push_back(
+                            binding->cons().cdr()->cons().car())) {
+                        push_error("too many bindings in let (max %)",
+                                   binding_exprs.capacity());
+                        return;
+                    }
                 }
+
+                eval_stack.push_back(
+                    {.expr_ = code,
+                     .state_ = EvalFrame::let_install_bindings,
+                     .install_let_ = {(int)binding_exprs.size()}});
 
                 for (auto expr : reversed(binding_exprs)) {
                     eval_stack.push_back({expr, EvalFrame::start});
@@ -5131,6 +5222,10 @@ eval_iter_start(EvalFrame& frame, EvalStack& eval_stack)
                 return;
 
             } else if (id == L_CTX.lambda_symbol_id_) {
+                if (code->cons().cdr()->type() not_eq Value::Type::cons) {
+                    PUSH_ERR(Error::Code::invalid_syntax, L_NIL);
+                    return;
+                }
                 push_op(make_lisp_argumented_function(code->cons().cdr()));
                 // NOTE: evaluating an argumented function is
                 // destructive. Once we've evaluated an argumented
@@ -5170,6 +5265,10 @@ eval_iter_start(EvalFrame& frame, EvalStack& eval_stack)
                 push_op(L_NIL);
                 return;
             } else if (id == L_CTX.await_symbol_id_) {
+                if (code->cons().cdr()->type() not_eq Value::Type::cons) {
+                    PUSH_ERR(Error::Code::invalid_syntax, L_NIL);
+                    return;
+                }
                 eval_stack.push_back({code, EvalFrame::await_check_result});
                 eval_stack.push_back(
                     {code->cons().cdr()->cons().car(), EvalFrame::start});
@@ -5234,22 +5333,24 @@ eval_iter_start(EvalFrame& frame, EvalStack& eval_stack)
                 return;
             }
         }
-        push_op(L_CTX.lexical_bindings_);
         auto funcall_expr = code->cons().car();
         auto arg_list = code->cons().cdr();
-        Buffer<Value*, 32, false> tmp_buf;
+        Buffer<Value*, max_call_args, false> tmp_buf;
         int argc = 0;
-        while (true) {
-            if (arg_list == get_nil()) {
-                break;
-            }
+        while (arg_list not_eq get_nil()) {
             if (arg_list->type() not_eq Value::Type::cons) {
-                // TODO: raise error!!!!!!
+                push_error("improper argument list in call %", code);
+                return;
             }
-            tmp_buf.push_back(arg_list->cons().car()); // todo: check full
+            if (not tmp_buf.push_back(arg_list->cons().car())) {
+                push_error("too many arguments in call (max %)",
+                           tmp_buf.capacity());
+                return;
+            }
             arg_list = arg_list->cons().cdr();
             ++argc;
         }
+        push_op(L_CTX.lexical_bindings_);
         eval_stack.push_back({.expr_ = code,
                               .state_ = EvalFrame::funcall_apply,
                               .funcall_apply_ = {argc}});
@@ -5851,6 +5952,12 @@ void eval_loop(EvalStack& eval_stack)
             if (list->type() == Value::Type::nil) {
                 inline_foreach_cleanup();
                 push_op(L_NIL); // foreach result
+            } else if (list->type() not_eq Value::Type::cons) {
+                // Allocate while the operands are still rooted.
+                auto err =
+                    is_error(list) ? list : make_error("foreach expects a list");
+                inline_foreach_cleanup();
+                push_op(err);
             } else {
                 auto car = list->cons().car();
                 list = list->cons().cdr();
@@ -6506,11 +6613,15 @@ bool is_equal(Value* lhs, Value* rhs)
             auto ret = is_boolean_true(get_op0());
             pop_op(); // result
             return ret;
-        } else {
-            Platform::fatal(::format<64>("missing equal function for %",
-                                         type->symbol().name()));
         }
-        break;
+        if (lhs->hdr_.mode_bits_ not_eq rhs->hdr_.mode_bits_) {
+            return false;
+        }
+        if (lhs->hdr_.mode_bits_ == (u8)Wrapped::Variant::userdata) {
+            return lhs->wrapped().userdata_ == rhs->wrapped().userdata_;
+        }
+        return is_equal(dcompr(lhs->wrapped().lisp_data_),
+                        dcompr(rhs->wrapped().lisp_data_));
     }
 
     case Value::Type::function:
@@ -6737,14 +6848,15 @@ BUILTIN_TABLE(
        [](int argc) {
            Protected type_sym = L_SYM(env_wrapped_type);
            Protected fn = stacktrace()->cons().car();
+           auto begin = L_CTX.operand_stack_->begin();
            auto it = L_CTX.operand_stack_->end();
-           while (it not_eq L_CTX.operand_stack_->begin()) {
+           while (it not_eq begin) {
+               --it;
                if (*it == fn) {
                    break;
                }
-               --it;
            }
-           if (*it not_eq fn or it == L_CTX.operand_stack_->begin()) {
+           if (it == begin or *it not_eq fn) {
                return make_error("Failed to retrieve caller's environment!");
            }
            --it; // The lexical bindings of the caller are saved on the operand
@@ -7059,6 +7171,31 @@ BUILTIN_TABLE(
      {"disassemble", {SIG1(nil, function), builtin_disassemble}}});
 
 
+// Lexical environments are lists of frames, each frame a list of (sym . value)
+// pairs. Anyone can construct a wrapped 'env, so check the shape before
+// installing one.
+static bool is_valid_environment(Value* env)
+{
+    for (; env not_eq get_nil(); env = env->cons().cdr()) {
+        if (env->type() not_eq Value::Type::cons) {
+            return false;
+        }
+        for (auto frame = env->cons().car(); frame not_eq get_nil();
+             frame = frame->cons().cdr()) {
+            if (frame->type() not_eq Value::Type::cons) {
+                return false;
+            }
+            auto kvp = frame->cons().car();
+            if (kvp->type() not_eq Value::Type::cons or
+                kvp->cons().car()->type() not_eq Value::Type::symbol) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+
 Value* builtin_eval(int argc)
 {
     Protected lexical_scope = L_CTX.lexical_bindings_;
@@ -7071,6 +7208,8 @@ Value* builtin_eval(int argc)
             return make_error("invalid wrapped type passed to eval!");
         } else if (env.hdr_.mode_bits_ == (u8)Wrapped::Variant::userdata) {
             return make_error("cannot unwrap env!");
+        } else if (not is_valid_environment(dcompr(env.lisp_data_))) {
+            return make_error("malformed env passed to eval!");
         }
         expr = get_op1();
         L_CTX.lexical_bindings_ = dcompr(env.lisp_data_);
@@ -7144,7 +7283,9 @@ Optional<u16> get_symtab_index(const char* string)
 }
 
 
-const char* intern(const char* string)
+// Returns the stable pointer for an already-interned string, or nullptr. Never
+// allocates.
+static const char* find_intern(const char* string)
 {
     if (L_CTX.external_symtab_contents_) {
         const char* search = L_CTX.external_symtab_contents_;
@@ -7177,6 +7318,30 @@ const char* intern(const char* string)
         return ni_sym;
     }
 
+    if (L_CTX.string_intern_table_) {
+        const char* search = (*L_CTX.string_intern_table_)->data_;
+        for (int i = 0; i < L_CTX.string_intern_pos_;) {
+            if (str_eq(search + i, string)) {
+                return search + i;
+            } else {
+                while (search[i] not_eq '\0') {
+                    ++i;
+                }
+                ++i;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+
+const char* intern(const char* string)
+{
+    if (auto existing = find_intern(string)) {
+        return existing;
+    }
+
     const auto len = PLATFORM.strlen(string);
 
     // Ok, no stable pointer to the string exists anywhere, so we'll have to
@@ -7192,18 +7357,6 @@ const char* intern(const char* string)
             allocate<StringInternTable>("string-intern-table");
         info(::format("allocating string intern table (due to symbol %)",
                       string));
-    }
-
-    const char* search = (*L_CTX.string_intern_table_)->data_;
-    for (int i = 0; i < L_CTX.string_intern_pos_;) {
-        if (str_eq(search + i, string)) {
-            return search + i;
-        } else {
-            while (search[i] not_eq '\0') {
-                ++i;
-            }
-            ++i;
-        }
     }
 
     auto result =
@@ -7294,28 +7447,22 @@ Value* get_var(Value* symbol)
 {
     const char* const symbol_name = symbol->symbol().name();
     if (symbol_name[0] == '$') {
-        if (symbol_name[1] == 'V') {
+        int argn = 0;
+        if (symbol_name[1] == 'V' and
+            (symbol_name[2] == '\0' or
+             parse_arg_index(symbol_name + 2, argn))) {
             // Special case: use '$V' to access arguments as a list. '$V<n>'
             // accesses the arguments starting at index n (used to implement
             // variadic lambdas, e.g. (lambda (a b . rest) ...)).
-            int start = 0;
-            for (u32 i = 2; symbol_name[i] not_eq '\0'; ++i) {
-                start = start * 10 + (symbol_name[i] - '0');
-            }
             ListBuilder lat;
-            for (int i = L_CTX.current_fn_argc_ - 1; i >= start; --i) {
+            for (int i = L_CTX.current_fn_argc_ - 1; i >= argn; --i) {
                 lat.push_front(get_arg(i));
             }
             return lat.result();
-        } else if (symbol_name[1] == 'q') {
+        } else if (symbol_name[1] == 'q' and symbol_name[2] == '\0') {
             // A shortcut to allow you to refer to the quote symbol.
             return make_symbol("'");
-        } else {
-            s32 argn = 0;
-            for (u32 i = 1; symbol_name[i] not_eq '\0'; ++i) {
-                argn = argn * 10 + (symbol_name[i] - '0');
-            }
-
+        } else if (parse_arg_index(symbol_name + 1, argn)) {
             return get_arg(argn);
         }
     }
