@@ -23,6 +23,7 @@ namespace skyland
 
 
 void prep_level();
+bool has_completed_adv_mode();
 
 
 
@@ -30,7 +31,45 @@ const SkylandForever::ParameterInfo
     SkylandForever::param_info[decltype(parameters_)::capacity()] = {
         {SystemString::sf_difficulty, 1, 0, 2},
         {SystemString::sandbox_weather, 1, 1, 8},
+        {SystemString::faction_setting, 1, 0, (int)Faction::random},
 };
+
+
+
+static const int faction_param = 2;
+
+
+
+// Shares the faction preference with adventure mode's settings screen.
+static Faction load_faction_preference()
+{
+    auto& flags = APP.gp_.stateflags_;
+    if (flags.get(GlobalPersistentData::random_faction)) {
+        return Faction::random;
+    }
+    if (flags.get(GlobalPersistentData::goblin_faction)) {
+        return Faction::goblin;
+    }
+    if (flags.get(GlobalPersistentData::sylph_faction) and
+        has_completed_adv_mode()) {
+        return Faction::sylph;
+    }
+    return Faction::human;
+}
+
+
+
+static void store_faction_preference(Faction f)
+{
+    if (f == load_faction_preference()) {
+        return;
+    }
+    auto& flags = APP.gp_.stateflags_;
+    flags.set(GlobalPersistentData::goblin_faction, f == Faction::goblin);
+    flags.set(GlobalPersistentData::sylph_faction, f == Faction::sylph);
+    flags.set(GlobalPersistentData::random_faction, f == Faction::random);
+    save::store_global_data(APP.gp_);
+}
 
 
 
@@ -57,6 +96,7 @@ void SkylandForever::enter(Scene& prev)
 
     parameters_.push_back(1);
     parameters_.push_back(1);
+    parameters_.push_back((int)load_faction_preference());
 
     parameters_[0] = (int)APP.gp_.difficulty_;
 
@@ -103,6 +143,17 @@ void SkylandForever::exit(Scene& prev)
 
     PLATFORM.load_overlay_texture("overlay");
     PLATFORM_EXTENSION(vertical_parallax_enable, true);
+
+    auto faction = (Faction)parameters_[faction_param];
+    store_faction_preference(faction);
+    if (faction == Faction::random) {
+        if (has_completed_adv_mode()) {
+            faction = (Faction)rng::choice<3>(rng::critical_state);
+        } else {
+            faction = (Faction)rng::choice<2>(rng::critical_state);
+        }
+    }
+    APP.faction() = faction;
 
     init(parameters_[0], rng::critical_state);
 
@@ -197,6 +248,7 @@ ScenePtr SkylandForever::update(Time delta)
         if (parameters_[cursor_] < param_info[cursor_].upper_limit_) {
             parameters_[cursor_] += param_info[cursor_].increment_;
         }
+        skip_locked_faction(true);
         update_parameter(cursor_);
         APP.player().button_held_reset(Button::right, milliseconds(80));
         if (cursor_ == 1) {
@@ -211,6 +263,7 @@ ScenePtr SkylandForever::update(Time delta)
         if (parameters_[cursor_] < param_info[cursor_].lower_limit_) {
             parameters_[cursor_] = param_info[cursor_].lower_limit_;
         }
+        skip_locked_faction(false);
         update_parameter(cursor_);
         APP.player().button_held_reset(Button::left, milliseconds(80));
         if (cursor_ == 1) {
@@ -257,6 +310,17 @@ void SkylandForever::display()
 
 
 
+void SkylandForever::skip_locked_faction(bool inc)
+{
+    if (cursor_ == faction_param and
+        parameters_[cursor_] == (int)Faction::sylph and
+        not has_completed_adv_mode()) {
+        parameters_[cursor_] += inc ? 1 : -1;
+    }
+}
+
+
+
 void SkylandForever::update_parameter(u8 line_num)
 {
     if (line_num >= parameters_.capacity()) {
@@ -287,7 +351,16 @@ void SkylandForever::update_parameter(u8 line_num)
         int_text_len = utf8::len(get_weather_str()->c_str());
     }
 
-    if (line_num == 0) {
+    if (line_num == faction_param) {
+        static const SystemString faction_names[] = {
+            SystemString::faction_human,
+            SystemString::faction_goblin,
+            SystemString::faction_sylph,
+            SystemString::faction_random,
+        };
+        text = loadstr(faction_names[parameters_[line_num]])->c_str();
+        int_text_len = utf8::len(text.c_str());
+    } else if (line_num == 0) {
         switch (parameters_[line_num]) {
         case 0:
             text = SYSTR(sf_casual)->c_str();
@@ -318,7 +391,7 @@ void SkylandForever::update_parameter(u8 line_num)
         }
     }
 
-    if (line_num == 0) {
+    if (line_num == 0 or line_num == faction_param) {
         temp += text;
     } else if (is_boolean_field) {
         temp += boolean_field_str->c_str();

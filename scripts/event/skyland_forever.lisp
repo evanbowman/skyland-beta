@@ -16,7 +16,11 @@
 
 
 (map (lambda (x)
-       (chr-new (player) x 14 'neutral 0))
+       (chr-new (player) x 14 'neutral
+                (case (faction)
+                  ('goblin '((race . 1)))
+                  ('sylph '((race . 4)))
+                  (else nil))))
      (range 0 3))
 
 (flag-show (player) 0)

@@ -67,6 +67,7 @@ public:
 
 private:
     void update_parameter(u8 line_num);
+    void skip_locked_faction(bool inc);
 
     struct ParameterInfo
     {
@@ -76,7 +77,7 @@ private:
         int upper_limit_;
     };
 
-    Buffer<Text, 2> settings_text_;
+    Buffer<Text, 3> settings_text_;
     using ParamBuffer = Buffer<int, decltype(settings_text_)::capacity()>;
     ParamBuffer parameters_;
 
