@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.5)
 
 # Oh cmake... what a mess.
 
+# Must precede project(). Homebrew's SDL2_image, which we bundle, requires 15.0.
+# Ignored by non-Darwin targets.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0")
 
 project(SkylandEngine)
 
@@ -1042,9 +1045,6 @@ endif()
 
 elseif(APPLE)
 
-  # Set minimum macOS version to avoid version mismatch warnings
-  set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment version")
-
   target_include_directories(${EXECUTABLE_NAME} PRIVATE
     /opt/homebrew/include)
 
@@ -1112,6 +1112,12 @@ elseif(APPLE)
     # Copy SDL2_image library - remove old ones first to avoid permission issues
     COMMAND rm -f ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image*.dylib
     COMMAND cp /opt/homebrew/opt/sdl2_image/lib/libSDL2_image*.dylib ${EXECUTABLE_NAME}.app/Contents/Frameworks/
+    # Homebrew's SDL2_image links Homebrew's libSDL2; point it at the bundled
+    # framework, otherwise two copies of SDL2 get loaded at runtime.
+    COMMAND chmod u+w ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image-2.0.0.dylib ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image.dylib
+    COMMAND install_name_tool -change /opt/homebrew/opt/sdl2/lib/libSDL2-2.0.0.dylib @executable_path/../Frameworks/SDL2.framework/Versions/A/SDL2 ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image-2.0.0.dylib
+    COMMAND install_name_tool -change /opt/homebrew/opt/sdl2/lib/libSDL2-2.0.0.dylib @executable_path/../Frameworks/SDL2.framework/Versions/A/SDL2 ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image.dylib
+    COMMAND codesign --force -s - ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image-2.0.0.dylib ${EXECUTABLE_NAME}.app/Contents/Frameworks/libSDL2_image.dylib
     DEPENDS ${EXECUTABLE_NAME}
     COMMENT "Copying resources into app bundle")
 
