@@ -157,6 +157,13 @@ void SkylandForever::exit(Scene& prev)
 
     init(parameters_[0], rng::critical_state);
 
+    if (backed_out_) {
+        // init() binds the procgen opponent, which would otherwise carry over
+        // into adventure mode and generate enemies when no opponent island
+        // exists (e.g. building from the world map).
+        APP.swap_opponent<FriendlyAI>();
+    }
+
     PLATFORM.load_overlay_texture("overlay");
     PLATFORM_EXTENSION(vertical_parallax_enable, true);
 
@@ -284,6 +291,7 @@ ScenePtr SkylandForever::update(Time delta)
         PLATFORM.screen().fade(1.f, ColorConstant::rich_black, {}, true, true);
         return make_scene<FadeInScene>();
     } else if (APP.player().button_down(Button::action_2)) {
+        backed_out_ = true;
         PLATFORM.screen().fade(1.f, ColorConstant::rich_black, {}, true, true);
         return make_scene<TitleScreenScene>(3);
     }
