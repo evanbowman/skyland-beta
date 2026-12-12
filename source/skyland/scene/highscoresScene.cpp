@@ -196,6 +196,29 @@ void highscore_island_info_store()
 
 
 
+static void highscore_faction_store(Faction f)
+{
+    u8 val = 0;
+    if (f < Faction::random) {
+        val = (u8)f + 1;
+    }
+    auto& flags = APP.gp_.stateflags_;
+    flags.set(GlobalPersistentData::highscore_faction_lo, val & 1);
+    flags.set(GlobalPersistentData::highscore_faction_hi, val & 2);
+}
+
+
+
+// Returns (Faction + 1), or zero if unknown.
+static u8 highscore_faction_load()
+{
+    auto& flags = APP.gp_.stateflags_;
+    return flags.get(GlobalPersistentData::highscore_faction_lo) |
+           (flags.get(GlobalPersistentData::highscore_faction_hi) << 1);
+}
+
+
+
 void HighscoresScene::enter(Scene& prev)
 {
     PLATFORM.screen().schedule_fade(0.95f);
@@ -320,6 +343,7 @@ void HighscoresScene::enter(Scene& prev)
             highscores.highest_score_play_seconds_.set(
                 APP.persistent_data().total_seconds_.get());
             highscores.highest_score_multiplier_used_ = score_multiplier;
+            highscore_faction_store(APP.faction());
         }
 
         if (changed) {
@@ -374,14 +398,26 @@ static Vector<char> encode_highscore_data()
         u8 version_subminor_;
         u8 version_revision_;
 
-        u8 pad_[4]; // Adjust this until the static asserts (below) pass.
+        // Older clients sent uninitialized pad bytes here, so the server only
+        // trusts faction_ if faction_check_ matches.
+        u8 faction_;
+        u8 faction_check_;
+
+        u8 pad_[2]; // Adjust this until the static asserts (below) pass.
     } payload;
     static_assert(alignof(decltype(payload)) == 1);
+    // The webserver decodes the faction from these fixed offsets.
+    static_assert(offsetof(Payload, faction_) == 236);
+    static_assert(offsetof(Payload, faction_check_) == 237);
 
     payload.version_major_ = PROGRAM_MAJOR_VERSION - 2000;
     payload.version_minor_ = PROGRAM_MINOR_VERSION;
     payload.version_subminor_ = PROGRAM_SUBMINOR_VERSION;
     payload.version_revision_ = PROGRAM_VERSION_REVISION;
+
+    payload.faction_ = highscore_faction_load();
+    payload.faction_check_ = payload.faction_ ^ 0xa5;
+    memset(payload.pad_, 0, sizeof payload.pad_);
 
     if (auto info = highscore_island_info_load()) {
         payload.island_ = *info;

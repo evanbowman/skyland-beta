@@ -52,6 +52,10 @@ struct GlobalPersistentData
         sylph_faction,
         random_faction,
         repair_prompt_dont_remind_me,
+        // Two-bit field: faction used to achieve the top highscore, stored as
+        // (Faction + 1), zero meaning unknown (saves predating this field).
+        highscore_faction_lo,
+        highscore_faction_hi,
     };
 
     enum class Difficulty : u8 {
