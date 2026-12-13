@@ -716,6 +716,9 @@ ScenePtr WorldMapScene::update(Time delta)
     auto to_move_state = [&] {
         state_ = State::move;
         movement_cursor_ = 0;
+        discretized_range_cache_.reset();
+        tier_2_visible_ = false;
+        tier_2_timer_ = 0;
 
         movement_targets_.clear();
 
