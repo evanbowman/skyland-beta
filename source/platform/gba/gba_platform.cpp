@@ -6184,6 +6184,27 @@ struct MultiplayerComms
 static MultiplayerComms multiplayer_comms;
 
 
+// The serial and timer ISRs alloc/free from the same message pools that the
+// main loop uses. Mask interrupts around main-loop pool/ring access, or an
+// interrupt landing mid-update can leak a pool cell or hand one out twice.
+static inline u16 multiplayer_irq_off()
+{
+    const u16 ime = REG_IME;
+    REG_IME = 0;
+    // Compiler barrier: REG_IME is volatile but the pools aren't, so without
+    // this, gcc may legally move pool accesses outside the masked region.
+    asm volatile("" ::: "memory");
+    return ime;
+}
+
+
+static inline void multiplayer_irq_restore(u16 ime)
+{
+    asm volatile("" ::: "memory");
+    REG_IME = ime;
+}
+
+
 static TxInfo* tx_ring_pop()
 {
     auto& mc = multiplayer_comms;
@@ -6341,6 +6362,7 @@ bool Platform::NetworkPeer::send_message(const Message& message)
 
     auto& mc = multiplayer_comms;
 
+    const auto ime = multiplayer_irq_off();
 
     if (mc.tx_ring[mc.tx_ring_write_pos]) {
         // The writer does not seem to be keeping up! Guess we'll have to drop a
@@ -6358,6 +6380,7 @@ bool Platform::NetworkPeer::send_message(const Message& message)
         // error! Could not transmit messages fast enough, i.e. we've exhausted
         // the message pool! How to handle this condition!?
         mc.tx_loss += 1;
+        multiplayer_irq_restore(ime);
         return false;
     }
 
@@ -6366,6 +6389,8 @@ bool Platform::NetworkPeer::send_message(const Message& message)
     mc.tx_ring[mc.tx_ring_write_pos] = msg;
     mc.tx_ring_write_pos += 1;
     mc.tx_ring_write_pos %= mc.tx_ring_size;
+
+    multiplayer_irq_restore(ime);
 
     return true;
 }
@@ -6487,7 +6512,9 @@ Optional<Platform::NetworkPeer::Message> Platform::NetworkPeer::poll_message()
     if (auto msg = rx_ring_pop()) {
         if (UNLIKELY(mc.poller_current_message not_eq nullptr)) {
             // failure to deallocate/consume message!
+            const auto ime = multiplayer_irq_off();
             mc.rx_message_pool.free(msg);
+            multiplayer_irq_restore(ime);
             disconnect();
             return {};
         }
@@ -6505,7 +6532,9 @@ void Platform::NetworkPeer::poll_consume(u32 size)
     auto& mc = multiplayer_comms;
 
     if (mc.poller_current_message) {
+        const auto ime = multiplayer_irq_off();
         mc.rx_message_pool.free(mc.poller_current_message);
+        multiplayer_irq_restore(ime);
     } else {
         ::__platform__->fatal("logic error in net poll");
     }
