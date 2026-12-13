@@ -162,7 +162,8 @@ ScenePtr FadeInScene::update(Time delta)
                     node.type_ == WorldGraph::Node::Type::exit;
 
                 if ((adventure and hostile_node) or
-                    APP.game_mode() == App::GameMode::challenge) {
+                    APP.game_mode() == App::GameMode::challenge or
+                    APP.game_mode() == App::GameMode::skyland_forever) {
 
                     APP.on_timeout(milliseconds(250), []() {
                         if (auto w = APP.scene().cast_world_scene()) {
