@@ -252,6 +252,8 @@ void TitleScreenScene::enter(Scene& prev)
         APP.reset_opponent_island();
     }
 
+    APP.reset_mode_state();
+
     APP.key_callback_processor().clear();
 
     PLATFORM.speaker().set_music_speed(Platform::Speaker::MusicSpeed::regular);

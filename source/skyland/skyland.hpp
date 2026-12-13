@@ -439,6 +439,11 @@ public:
     void create_backup(const BackupContext& ctx);
     void store_backup();
     void delete_backup();
+
+
+    // Clears state that a game mode may leave behind, so that it can't leak
+    // into the next mode. Called when returning to the title screen.
+    void reset_mode_state();
     bool has_backup();
     void restore_backup();
 

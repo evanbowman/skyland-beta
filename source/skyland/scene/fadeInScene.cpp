@@ -127,9 +127,13 @@ ScenePtr FadeInScene::update(Time delta)
             APP.reset_time_stream();
         }
 
+        // NOTE: only adventure mode updates the world location, other modes
+        // would see whatever node the last adventure game left off at.
+        const bool adventure = APP.game_mode() == App::GameMode::adventure;
+
         const auto loc = APP.current_world_location();
         auto& node = APP.world_graph().nodes_[loc];
-        if (node.type_ == WorldGraph::Node::Type::corrupted) {
+        if (adventure and node.type_ == WorldGraph::Node::Type::corrupted) {
             if (not PLATFORM.speaker().is_music_playing(
                     APP.environment().music()->c_str())) {
                 PLATFORM.speaker().stream_music(
@@ -144,7 +148,7 @@ ScenePtr FadeInScene::update(Time delta)
         state_bit_store(StateBit::disable_autopause, false);
 
         PLATFORM.screen().fade(0.f);
-        auto future_scene = []() {
+        auto future_scene = [adventure]() {
             auto next = make_scene<ReadyScene>();
             if (APP.game_mode() not_eq App::GameMode::tutorial and
                 not PLATFORM.network_peer().is_connected()) {
@@ -152,9 +156,12 @@ ScenePtr FadeInScene::update(Time delta)
                 const auto loc = APP.current_world_location();
                 auto& node = APP.world_graph().nodes_[loc];
 
-                if (node.type_ == WorldGraph::Node::Type::hostile or
+                const bool hostile_node =
+                    node.type_ == WorldGraph::Node::Type::hostile or
                     node.type_ == WorldGraph::Node::Type::hostile_hidden or
-                    node.type_ == WorldGraph::Node::Type::exit or
+                    node.type_ == WorldGraph::Node::Type::exit;
+
+                if ((adventure and hostile_node) or
                     APP.game_mode() == App::GameMode::challenge) {
 
                     APP.on_timeout(milliseconds(250), []() {

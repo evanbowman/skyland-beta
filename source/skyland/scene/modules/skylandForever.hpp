@@ -69,8 +69,6 @@ private:
     void update_parameter(u8 line_num);
     void skip_locked_faction(bool inc);
 
-    bool backed_out_ = false;
-
     struct ParameterInfo
     {
         SystemString name_;

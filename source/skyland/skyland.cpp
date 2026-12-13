@@ -369,6 +369,29 @@ void App::delete_backup()
 
 
 
+void App::reset_mode_state()
+{
+    // e.g. SKYLAND Forever's procgen ai generates a new opponent whenever no
+    // opponent island exists.
+    swap_opponent<FriendlyAI>();
+
+    // Tutorials don't reset hooks themselves, and the engine invokes hooks in
+    // every game mode.
+    invoke_script("/scripts/reset_hooks.lisp");
+
+    deferred_callbacks_.clear();
+
+    // Weapons can't be selected while prep seconds remain, and the countdown
+    // only runs while a link is connected.
+    auto& g = globals();
+    g.multiplayer_prep_timer_ = 0;
+    g.multiplayer_prep_seconds_ = 0;
+    g.multiplayer_pauses_remaining_ = 0;
+    g.multiplayer_pause_owner_ = false;
+}
+
+
+
 void write_custom_graphics()
 {
     vram_write_flag(APP.custom_flag_image_, Layer::map_0_ext);
