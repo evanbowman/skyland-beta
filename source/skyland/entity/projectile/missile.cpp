@@ -10,6 +10,7 @@
 
 
 #include "missile.hpp"
+#include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/entity/misc/smokePuff.hpp"
@@ -244,6 +245,10 @@ void Missile::on_collision(Room& room, Vec2<u8> origin)
 
     if (source_ == room.parent() and is_forcefield(room.metaclass())) {
         return;
+    }
+
+    if (source_ == room.parent()) {
+        ai_match_note_self_hit(source_);
     }
 
     if ((*room.metaclass())->properties() & RoomProperties::fragile and

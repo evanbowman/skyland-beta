@@ -210,6 +210,13 @@ public:
     }
 
 
+    // Returns false if there's no cursor to draw.
+    virtual bool build_cursor(Island*& island, RoomCoord& pos, u16& icon)
+    {
+        return false;
+    }
+
+
     int rooms_lost_ = 0;
     int rooms_built_ = 0;
 };

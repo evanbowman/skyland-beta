@@ -18,6 +18,7 @@
 #include "script/lisp.hpp"
 #include "script/listBuilder.hpp"
 #include "skyland/latency.hpp"
+#include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/player/coOpTeam.hpp"
 #include "skyland/scene/desktopOS.hpp"
 #include "skyland/scene/introCreditsScene.hpp"
@@ -478,6 +479,10 @@ public:
                 setup_pools();
                 TitleScreenScene::run_init_scripts(false);
                 return make_scene<RegressionModule>();
+            } else if (match("--ai-match")) {
+                setup_pools();
+                TitleScreenScene::run_init_scripts(false);
+                return make_scene<AiMatchScene>();
             } else if (match("--init-locale")) {
                 if (not match("--output")) {
                     error("error: --init-locale is specified, "

@@ -20,6 +20,7 @@
 #include "skyland/rooms/chaosCore.hpp"
 #include "skyland/rooms/core.hpp"
 #include "skyland/rooms/masonry.hpp"
+#include "enemyAI.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
@@ -234,6 +235,10 @@ void ProcgenEnemyAI::generate_level()
     generate_weapons(weapon_limit);
 
     generate_support_rooms();
+
+    if (ai_build_enabled(false)) {
+        generate_build_prerequisites();
+    }
 
     if (core_count_ >= 2) {
         generate_forcefields();
@@ -1138,8 +1143,9 @@ void ProcgenEnemyAI::generate_forcefields()
             bool placed = false;
             for (auto& slot : c->slots_) {
                 if (has_space(slot.coord_, {1, 1})) {
-                    placed = true;
                     (*sel)->create(APP.opponent_island(), slot.coord_);
+                    // create can fail if the room pool runs out
+                    placed = APP.opponent_island()->get_room(slot.coord_);
                     break;
                 }
             }
@@ -1767,8 +1773,40 @@ void ProcgenEnemyAI::place_room_adjacent(const char* room_name)
 
 
 
+void ProcgenEnemyAI::generate_build_prerequisites()
+{
+    auto& isle = *APP.opponent_island();
+
+    bool need_workshop = false;
+    bool need_manufactory = false;
+    for (auto& room : isle.rooms()) {
+        const auto props = (*room->metaclass())->properties();
+        need_workshop |= (bool)(props & RoomProperties::workshop_required);
+        need_manufactory |=
+            (bool)(props & RoomProperties::manufactory_required);
+    }
+
+    if (need_manufactory and isle.manufactory_count() == 0) {
+        place_room_adjacent("manufactory");
+    } else if (need_workshop and
+               isle.workshop_count() + isle.manufactory_count() == 0) {
+        place_room_adjacent("workshop");
+    }
+}
+
+
+
 void ProcgenEnemyAI::generate_secondary_rooms()
 {
+    // Rebuilding the advanced rooms needs a workshop or manufactory.
+    if (ai_build_enabled(false)) {
+        if (levelgen_enemy_count_ > 8 and rng::choice<2>(rng_source_)) {
+            place_room_adjacent("manufactory");
+        } else {
+            place_room_adjacent("workshop");
+        }
+    }
+
     if (levelgen_enemy_count_ > 6 and rng::choice<2>(rng_source_)) {
 
         place_room_adjacent("infirmary");

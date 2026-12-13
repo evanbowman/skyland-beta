@@ -12,6 +12,7 @@
 #pragma once
 
 
+#include "aiPlanner.hpp"
 #include "allocator.hpp"
 #include "opponent.hpp"
 #include "skyland/island.hpp"
@@ -55,6 +56,15 @@ public:
         ai_island_ = ai_island;
         target_island_ = target_island;
     }
+
+
+    ~EnemyAI()
+    {
+        release_build();
+    }
+
+    EnemyAI(const EnemyAI&) = delete;
+    EnemyAI& operator=(const EnemyAI&) = delete;
 
 
     void update(Time delta) override;
@@ -210,7 +220,48 @@ private:
     Time drone_update_timer_ = 0;
 
     u32 room_update_index_ = 0;
+
+
+    // Building/rebuilding, when ai_build is on. Too big to fit in EnemyAI itself,
+    // which has to fit in the Boxed storage for the opponent.
+    struct BuildState
+    {
+        PlannerState planner_;
+
+        // unused on the player island, which spends the player's coins
+        Coins budget_;
+
+        Time timer_;
+        bool searching_;
+
+        Intent pending_;
+        RoomCoord cursor_;
+        Time cursor_timer_;
+        Time cursor_anim_timer_;
+        bool cursor_anim_frame_;
+        bool repaint_next_;
+    };
+
+    void update_build(Time delta);
+    void carry_out(const Intent& intent);
+    BuildState& build_state();
+    void release_build();
+
+    // Not DynamicMemory, which doesn't fit in the spectator's Boxed storage.
+    Optional<ScratchBufferPtr> build_;
+
+public:
+    void on_level_start() override;
+
+    bool build_cursor(Island*& island, RoomCoord& pos, u16& icon) override;
+
+    // Overrides ai_build_budget for the next EnemyAI to start building.
+    static void set_next_build_budget(Coins budget);
 };
+
+
+
+bool ai_build_enabled(bool on_player_island);
 
 
 

@@ -1,0 +1,1031 @@
+////////////////////////////////////////////////////////////////////////////////
+//
+// Copyright (c) 2026 Evan Bowman
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License,
+// v. 2.0. If a copy of the MPL was not distributed with this file, You can
+// obtain one at http://mozilla.org/MPL/2.0/. */
+//
+////////////////////////////////////////////////////////////////////////////////
+
+
+#include "aiPlanner.hpp"
+#include "allocator.hpp"
+#include "battleEstimate.hpp"
+#include "skyland/island.hpp"
+#include "skyland/room_metatable.hpp"
+#include "skyland/rooms/droneBay.hpp"
+#include "skyland/rooms/tnt.hpp"
+#include "skyland/scene/constructionScene.hpp"
+#include "skyland/skyland.hpp"
+#include "skyland/timeStreamEvent.hpp"
+
+
+
+namespace skyland
+{
+
+
+
+Coins get_room_cost(Island* island, const RoomMeta& meta);
+Coins salvage_value(Room& room);
+
+
+
+// Times in this file are in tenths of a second.
+static constexpr s32 never = 100000;
+
+static constexpr s32 one = 1 << 16;
+static constexpr s32 max_gain = 1 << 30;
+static constexpr s32 min_gain = one / 50; // 2%
+
+static constexpr int blueprint_slots = 92;
+
+// Extra values for occupied_. Our shots pass through forcefields (see_through),
+// and the lanes are empty tiles that need to stay that way. Ion bursts are the
+// odd one out: they hit our own forcefields.
+static constexpr u8 see_through = 0xff;
+static constexpr u8 fire_lane = 0xfe;
+static constexpr u8 ion_lane = 0xfd;
+static constexpr int salvage_slots = 92;
+
+
+
+static s32 capped(Optional<s32> ms)
+{
+    return ms ? std::clamp(s32(*ms / 100), s32(1), never) : never;
+}
+
+
+
+// Split in three to fit the 2k scratch buffers.
+struct PlannerMine
+{
+    DefenseModel model_;
+    u8 occupied_[16][16];
+    bool supported_[16][16];
+    Optional<RoomCoord> enemy_core_;
+    s32 my_ttk_;
+    s32 their_ttk_;
+};
+
+struct PlannerTheirs
+{
+    DefenseModel model_;
+    Arsenal my_arms_;
+};
+
+struct PlannerArms
+{
+    Arsenal their_arms_;
+    Arsenal scratch_;
+    Arsenal their_scratch_;
+};
+
+
+
+namespace
+{
+struct Context
+{
+    Island& self_;
+    DefenseModel& mine_;
+    DefenseModel& theirs_;
+    Island& enemy_;
+    Arsenal& my_arms_;
+    Arsenal& their_arms_;
+    Arsenal& scratch_;
+    Arsenal& their_scratch_;
+    Optional<RoomCoord>& enemy_core_;
+    s32& my_ttk_;
+    s32& their_ttk_;
+    Coins available_;
+    u8 (&occupied_)[16][16];
+    bool (&supported_)[16][16];
+};
+} // namespace
+
+
+
+// Rough relative costs, for the per-frame work budget.
+static constexpr int site_work = 1;
+static constexpr int score_work = 32;
+static constexpr int duel_work = 96;
+
+
+
+static bool can_power(Context& c, RoomMeta& mt)
+{
+    const auto pwr = mt->consumes_power();
+    return pwr <= 0 or
+           c.self_.power_supply() - c.self_.power_drain() >= pwr;
+}
+
+
+
+static bool has_prerequisites(Context& c, RoomMeta& mt)
+{
+    const auto props = mt->properties();
+    if (props & RoomProperties::workshop_required and
+        c.self_.workshop_count() + c.self_.manufactory_count() == 0) {
+        return false;
+    }
+    if (props & RoomProperties::manufactory_required and
+        c.self_.manufactory_count() == 0) {
+        return false;
+    }
+    return not c.self_.rooms().full() and can_power(c, mt);
+}
+
+
+
+static bool worth_building(Context& c, RoomMeta& mt)
+{
+    const auto props = mt->properties();
+    if (props &
+        (RoomProperties::not_constructible | RoomProperties::fluid |
+         RoomProperties::plugin | RoomProperties::only_constructible_in_sandbox |
+         RoomProperties::singleton)) {
+        return false;
+    }
+
+    switch (mt->category()) {
+    case Room::Category::weapon:
+        if (rated_dps(mt) <= 0) {
+            return false;
+        }
+        break;
+
+    case Room::Category::wall:
+    case Room::Category::power:
+        break;
+
+    default:
+        return false;
+    }
+
+    return has_prerequisites(c, mt);
+}
+
+
+
+static bool blocks(Context& c, int x, int y)
+{
+    const auto v = c.occupied_[x][y];
+    return v and v not_eq see_through and v not_eq fire_lane and
+           v not_eq ion_lane;
+}
+
+
+
+static Vec2<int> local_pixel(Context& c, Island& isle, RoomCoord tile)
+{
+    const auto o = isle.origin();
+    const auto so = c.self_.origin();
+    return {(o.x - so.x).as_integer() + tile.x * 16 + 8,
+            (o.y - so.y).as_integer() + tile.y * 16 + 8};
+}
+
+
+
+// Should match Cannon::fire. Shots fly straight at the target, so usually at an
+// angle.
+static void shot_path(Context& c,
+                      int x,
+                      int y,
+                      RoomCoord sz,
+                      Optional<RoomCoord> target,
+                      Vec2<int>& from,
+                      Vec2<int>& to)
+{
+    const bool fire_left = not is_player_island(&c.self_);
+
+    from = {x * 16 + sz.x * 8 + (fire_left ? -6 : 6), y * 16 + sz.y * 8};
+
+    if (not target) {
+        target = c.enemy_core_;
+    }
+    if (target) {
+        to = local_pixel(c, c.enemy_, *target);
+    } else {
+        to = {fire_left ? -1000 : 1256, from.y};
+    }
+}
+
+
+
+// Cannonballs don't collide with rooms in the firing weapon's own columns.
+template <typename F>
+static void trace_shot(Vec2<int> from,
+                       Vec2<int> to,
+                       int col_begin,
+                       int col_end,
+                       F&& visit)
+{
+    static constexpr int half = 5; // half a cannonball's hitbox
+    static constexpr int step = 4;
+
+    const int dx = to.x - from.x;
+    const int dy = to.y - from.y;
+    const int dist = std::max(abs(dx), abs(dy));
+    if (dist == 0) {
+        return;
+    }
+
+    auto tile = [](int px) { return (px + 256) / 16 - 16; };
+
+    for (int i = 0; i <= dist; i += step) {
+        const int px = from.x + dx * i / dist;
+        const int py = from.y + dy * i / dist;
+
+        if (px < -half or px >= 256 + half or py < -half or py >= 256 + half) {
+            return;
+        }
+
+        for (int tx = tile(px - half); tx <= tile(px + half); ++tx) {
+            for (int ty = tile(py - half); ty <= tile(py + half); ++ty) {
+                if (tx < 0 or tx > 15 or ty < 0 or ty > 15 or
+                    (tx >= col_begin and tx < col_end)) {
+                    continue;
+                }
+                if (not visit(tx, ty)) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+
+
+static void mark_fire_lanes(Context& c, Room& weapon)
+{
+    const auto p = weapon.position();
+    const auto sz = weapon.size();
+
+    // Don't stop at rooms in the way, our shots will clear them eventually.
+    const u8 lane = weapon_lane(*weapon.metaclass()) == Lane::ion ? ion_lane
+                                                                   : fire_lane;
+    auto mark = [&](int x, int y) {
+        if (c.occupied_[x][y] == 0) {
+            c.occupied_[x][y] = lane;
+        }
+        return true;
+    };
+
+    switch ((*weapon.metaclass())->weapon_orientation()) {
+    case Room::WeaponOrientation::horizontal: {
+        Vec2<int> from, to;
+        shot_path(c, p.x, p.y, sz, weapon.get_target(), from, to);
+        trace_shot(from, to, p.x, p.x + sz.x, mark);
+        break;
+    }
+
+    case Room::WeaponOrientation::vertical:
+        for (int x = p.x; x < p.x + sz.x; ++x) {
+            for (int y = p.y - 1; y >= 0; --y) {
+                mark(x, y);
+            }
+        }
+        break;
+
+    case Room::WeaponOrientation::none:
+        break;
+    }
+}
+
+
+
+static bool site_ok(Context& c, RoomMeta& mt, int x, int y, bool check_fire)
+{
+    const auto sz = mt->constructed_size();
+
+    if (x + sz.x > (int)c.self_.terrain().size() or
+        y < construction_zone_min_y or y + sz.y > 15) {
+        return false;
+    }
+
+    const bool forcefield = is_forcefield(&mt);
+    const bool ion_sensitive =
+        mt->properties() & RoomProperties::accepts_ion_damage;
+    for (int xx = x; xx < x + sz.x; ++xx) {
+        for (int yy = y; yy < y + sz.y; ++yy) {
+            const auto v = c.occupied_[xx][yy];
+            if (v == ion_lane) {
+                if (ion_sensitive) {
+                    return false;
+                }
+                continue;
+            }
+            if (v and not(v == fire_lane and forcefield)) {
+                return false;
+            }
+        }
+    }
+
+    for (auto& dr : c.self_.drones()) {
+        auto p = dr->position();
+        if (p.x >= x and p.x < x + sz.x and p.y >= y and p.y < y + sz.y) {
+            return false;
+        }
+    }
+
+    if (not c.supported_[x][y + sz.y - 1]) {
+        return false;
+    }
+
+    if (mt->category() == Room::Category::weapon) {
+        switch (mt->weapon_orientation()) {
+        case Room::WeaponOrientation::horizontal: {
+            if (not check_fire) {
+                break;
+            }
+            Vec2<int> from, to;
+            shot_path(c, x, y, sz, {}, from, to);
+            const bool ion = weapon_lane(mt) == Lane::ion;
+            bool clear = true;
+            trace_shot(from, to, x, x + sz.x, [&](int tx, int ty) {
+                if (ion) {
+                    auto r = c.self_.get_room({(u8)tx, (u8)ty});
+                    clear = not r or not((*r->metaclass())->properties() &
+                                         RoomProperties::accepts_ion_damage);
+                } else {
+                    clear = not blocks(c, tx, ty);
+                }
+                return clear;
+            });
+            if (not clear) {
+                return false;
+            }
+            break;
+        }
+
+        case Room::WeaponOrientation::vertical:
+            for (int yy = 0; yy < y; ++yy) {
+                if (blocks(c, x, yy)) {
+                    return false;
+                }
+            }
+            break;
+
+        case Room::WeaponOrientation::none:
+            break;
+        }
+    }
+
+    return true;
+}
+
+
+
+static void copy_arsenal(Arsenal& dst, const Arsenal& src)
+{
+    dst.count_ = src.count_;
+    for (int i = 0; i < src.count_; ++i) {
+        dst.weapons_[i] = src.weapons_[i];
+    }
+}
+
+
+
+static s32 relative_gain(Context& c, s32 their_ttk, s32 my_ttk)
+{
+    const s64 gain = s64(their_ttk) * c.my_ttk_ * one /
+                         (s64(my_ttk) * c.their_ttk_) -
+                     one;
+    return std::min(gain, s64(max_gain));
+}
+
+
+
+static bool better(const PlannerState::Candidate& lhs,
+                   const PlannerState::Candidate& rhs)
+{
+    if (rhs.intent_.kind_ == Intent::Kind::none) {
+        return true;
+    }
+    return s64(lhs.gain_) * rhs.coins_ > s64(rhs.gain_) * lhs.coins_;
+}
+
+
+
+static void offer_build(PlannerState& s,
+                        Context& c,
+                        const Intent& intent,
+                        s32 my_ttk,
+                        s32 their_ttk)
+{
+    const auto gain = relative_gain(c, their_ttk, my_ttk);
+    if (gain < min_gain) {
+        return;
+    }
+
+    PlannerState::Candidate cand;
+    cand.intent_ = intent;
+    cand.gain_ = gain;
+    cand.coins_ =
+        std::max(get_room_cost(&c.self_, *load_metaclass(intent.metaclass_)),
+                 Coins(1));
+
+    const auto& sv = s.best_salvage_;
+    const Coins with_salvage =
+        c.available_ +
+        (sv.intent_.kind_ == Intent::Kind::salvage ? sv.coins_ : 0);
+    if (cand.coins_ <= with_salvage and better(cand, s.best_fundable_)) {
+        s.best_fundable_ = cand;
+    }
+    if (cand.coins_ <= c.available_ and better(cand, s.best_affordable_)) {
+        s.best_affordable_ = cand;
+    }
+}
+
+
+
+static void offer_salvage(PlannerState& s,
+                          Context& c,
+                          const Intent& intent,
+                          Coins refund,
+                          s32 my_ttk,
+                          s32 their_ttk)
+{
+    PlannerState::Candidate cand;
+    cand.intent_ = intent;
+    cand.gain_ = relative_gain(c, their_ttk, my_ttk);
+    cand.coins_ = refund;
+
+    // Least advantage lost per coin recovered.
+    auto& best = s.best_salvage_;
+    if (best.intent_.kind_ == Intent::Kind::none or
+        s64(cand.gain_) * best.coins_ > s64(best.gain_) * cand.coins_) {
+        best = cand;
+    }
+}
+
+
+
+static bool continue_scoring(PlannerState& s, Context& c)
+{
+    auto& sc = s.scoring_;
+    if (sc.phase_ == 1) {
+        sc.my_ttk_ = capped(time_to_kill(c.scratch_, c.theirs_));
+        sc.phase_ = 2;
+        return false;
+    }
+
+    const auto their_ttk = capped(time_to_kill(c.their_scratch_, c.mine_));
+    if (sc.intent_.kind_ == Intent::Kind::build) {
+        model_pop(c.mine_);
+        offer_build(s, c, sc.intent_, sc.my_ttk_, their_ttk);
+    } else {
+        c.mine_.alive_[sc.index_] = true;
+        offer_salvage(s, c, sc.intent_, sc.refund_, sc.my_ttk_, their_ttk);
+    }
+    sc = {};
+    return true;
+}
+
+
+
+static void start_duel(PlannerState& s, Context& c, const Intent& intent)
+{
+    copy_arsenal(c.their_scratch_, c.their_arms_);
+    arsenal_duel(c.scratch_, c.their_scratch_);
+    s.scoring_.intent_ = intent;
+    s.scoring_.phase_ = 1;
+}
+
+
+
+// Returns the work done, or -1 if this one needs a frame to itself.
+static int consider_build(PlannerState& s,
+                          Context& c,
+                          RoomMeta& mt,
+                          u8 metaclass,
+                          int x,
+                          int y,
+                          bool fresh)
+{
+    const RoomCoord pos{(u8)x, (u8)y};
+
+    if (not model_push(c.mine_, mt, pos)) {
+        return score_work;
+    }
+    const int k = c.mine_.count_ - 1;
+    const auto dps = rated_dps(mt);
+
+    copy_arsenal(c.scratch_, c.my_arms_);
+    const bool shields = arsenal_update_paths(c.scratch_, c.mine_, k);
+    if (dps > 0) {
+        arsenal_push(c.scratch_, c.mine_, k, dps, weapon_lane(mt));
+    }
+
+    Intent intent;
+    intent.kind_ = Intent::Kind::build;
+    intent.metaclass_ = metaclass;
+    intent.x_ = x;
+    intent.y_ = y;
+
+    if (shields or dps > 0) {
+        if (not fresh) {
+            model_pop(c.mine_);
+            return -1;
+        }
+        start_duel(s, c, intent);
+        return duel_work;
+    }
+
+    const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
+    model_pop(c.mine_);
+    offer_build(s, c, intent, c.my_ttk_, their_ttk);
+    return score_work;
+}
+
+
+
+static int consider_salvage(PlannerState& s, Context& c, int index, bool fresh)
+{
+    const RoomCoord pos{c.mine_.x_[index], c.mine_.y_[index]};
+    auto found = c.self_.get_room(pos);
+    if (not found or found->position() not_eq pos) {
+        return score_work;
+    }
+    auto& room = *found;
+    auto& mt = *room.metaclass();
+
+    // Workshops don't show up in the estimate, but we need them to build
+    // anything good.
+    if (mt->category() == Room::Category::power or
+        str_eq(mt->name(), "workshop") or str_eq(mt->name(), "manufactory") or
+        mt->properties() & RoomProperties::salvage_disallowed or
+        length(room.characters()) not_eq 0) {
+        return score_work;
+    }
+
+    const Coins refund = salvage_value(room);
+    if (refund <= 0) {
+        return score_work;
+    }
+
+    c.mine_.alive_[index] = false;
+
+    c.scratch_.count_ = 0;
+    bool lost = false;
+    for (int i = 0; i < c.my_arms_.count_; ++i) {
+        auto& w = c.my_arms_.weapons_[i];
+        if (w.room_ == index) {
+            lost = true;
+        } else {
+            c.scratch_.weapons_[c.scratch_.count_++] = w;
+        }
+    }
+    const bool exposes = arsenal_update_paths(c.scratch_, c.mine_, index);
+
+    Intent intent;
+    intent.kind_ = Intent::Kind::salvage;
+    intent.x_ = pos.x;
+    intent.y_ = pos.y;
+
+    if (lost or exposes) {
+        if (not fresh) {
+            c.mine_.alive_[index] = true;
+            return -1;
+        }
+        start_duel(s, c, intent);
+        s.scoring_.index_ = index;
+        s.scoring_.refund_ = refund;
+        return duel_work;
+    }
+
+    const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
+    c.mine_.alive_[index] = true;
+    offer_salvage(s, c, intent, refund, c.my_ttk_, their_ttk);
+    return score_work;
+}
+
+
+
+void planner_snapshot(PlannerState& s, Island& self)
+{
+    s.blueprint_count_ = 0;
+    for (auto& room : self.rooms()) {
+        auto& mt = *room->metaclass();
+        // Rebuilt dynamite just gets blown up again.
+        if (mt->properties() &
+                (RoomProperties::not_constructible | RoomProperties::fluid) or
+            mt->category() == Room::Category::decoration or
+            room->cast<Explosive>()) {
+            continue;
+        }
+        if (s.blueprint_count_ == blueprint_slots) {
+            break;
+        }
+        s.blueprint_[s.blueprint_count_++] = {(u8)room->metaclass_index(),
+                                              room->position().x,
+                                              room->position().y};
+    }
+}
+
+
+
+void planner_begin(PlannerState& s)
+{
+    s.memory_.reset();
+    s.stage_ = 0;
+    s.cursor_ = 0;
+    s.best_affordable_ = {};
+    s.best_fundable_ = {};
+    s.best_salvage_ = {};
+    s.scoring_ = {};
+}
+
+
+
+static void find_enemy_core(Context& c)
+{
+    c.enemy_core_.reset();
+    for (auto& room : c.enemy_.rooms()) {
+        if ((*room->metaclass())->category() == Room::Category::power) {
+            c.enemy_core_ = room->position();
+            break;
+        }
+    }
+}
+
+
+
+static PlannerState::Memory allocate_memory()
+{
+    return {allocate_fast<PlannerMine>("ai-plan-mine"),
+            allocate_fast<PlannerTheirs>("ai-plan-theirs"),
+            allocate_fast<PlannerArms>("ai-plan-arms")};
+}
+
+
+
+static Context
+context(PlannerState::Memory& mem, Island& self, Island& enemy, Coins available)
+{
+    return {self,
+            mem.mine_->model_,
+            mem.theirs_->model_,
+            enemy,
+            mem.theirs_->my_arms_,
+            mem.arms_->their_arms_,
+            mem.arms_->scratch_,
+            mem.arms_->their_scratch_,
+            mem.mine_->enemy_core_,
+            mem.mine_->my_ttk_,
+            mem.mine_->their_ttk_,
+            available,
+            mem.mine_->occupied_,
+            mem.mine_->supported_};
+}
+
+
+
+static constexpr u8 occupancy_stage = 7;
+
+
+
+// One step per call, returns true when done.
+static bool prepare(Context& c, u8& stage)
+{
+    switch (stage++) {
+    case 0:
+        model_island(c.self_, c.mine_);
+        break;
+
+    case 1:
+        model_island(c.enemy_, c.theirs_);
+        break;
+
+    case 2:
+        arsenal(c.self_, c.mine_, c.my_arms_);
+        break;
+
+    case 3:
+        arsenal(c.enemy_, c.theirs_, c.their_arms_);
+        break;
+
+    case 4:
+        arsenal_duel(c.my_arms_, c.their_arms_);
+        break;
+
+    case 5:
+        c.my_ttk_ = capped(time_to_kill(c.my_arms_, c.theirs_));
+        break;
+
+    case 6:
+        c.their_ttk_ = capped(time_to_kill(c.their_arms_, c.mine_));
+        break;
+
+    case occupancy_stage:
+        c.self_.plot_rooms(c.occupied_);
+        for (auto& room : c.self_.rooms()) {
+            if (is_forcefield(room->metaclass())) {
+                auto p = room->position();
+                auto sz = room->size();
+                for (int x = p.x; x < p.x + sz.x; ++x) {
+                    for (int y = p.y; y < p.y + sz.y; ++y) {
+                        c.occupied_[x][y] = see_through;
+                    }
+                }
+            }
+        }
+        break;
+
+    case occupancy_stage + 1:
+        find_enemy_core(c);
+        for (auto& room : c.self_.rooms()) {
+            if ((*room->metaclass())->category() == Room::Category::weapon) {
+                mark_fire_lanes(c, *room);
+            } else if (room->cast<DroneBay>()) {
+                // drones launch from the row above the bay
+                const auto p = room->position();
+                for (int x = p.x; x < p.x + room->size().x and p.y > 0; ++x) {
+                    if (c.occupied_[x][p.y - 1] == 0) {
+                        c.occupied_[x][p.y - 1] = fire_lane;
+                    }
+                }
+            }
+        }
+        break;
+
+    case occupancy_stage + 2:
+        c.self_.plot_construction_zones(c.supported_);
+        break;
+
+    default:
+        return true;
+    }
+
+    return false;
+}
+
+
+
+bool planner_step(PlannerState& s,
+                  Island& self,
+                  Island& enemy,
+                  Coins available,
+                  int work)
+{
+    auto [metatable, metatable_count] = room_metatable();
+
+    // Salvages, then rebuilds, then every room type at every site.
+    const u32 salvages_end = salvage_slots;
+    const u32 rebuilds_end = salvages_end + blueprint_slots;
+    const u32 builds_end = rebuilds_end + metatable_count * 256;
+
+    if (not s.memory_) {
+        s.memory_.emplace(allocate_memory());
+        s.stage_ = 0;
+    }
+
+    auto c = context(*s.memory_, self, enemy, available);
+
+    if (not prepare(c, s.stage_)) {
+        return false;
+    }
+
+    bool scored = false;
+    if (s.scoring_.phase_) {
+        if (not continue_scoring(s, c)) {
+            return false;
+        }
+        scored = true;
+        work -= score_work;
+    }
+
+    int type_checked = -1;
+    bool type_ok = false;
+
+    auto spend = [&](int w) {
+        if (w < 0) {
+            --s.cursor_;
+            work = 0;
+            return;
+        }
+        work -= w;
+        scored = true;
+        if (s.scoring_.phase_) {
+            work = 0;
+        }
+    };
+
+    while (s.cursor_ < builds_end and work > 0) {
+        const u32 i = s.cursor_++;
+
+        if (i < salvages_end) {
+            const int r = i;
+            if (r >= c.mine_.count_) {
+                s.cursor_ = salvages_end;
+                continue;
+            }
+            spend(consider_salvage(s, c, r, not scored));
+        } else if (i < rebuilds_end) {
+            const int b = i - salvages_end;
+            if (b >= s.blueprint_count_) {
+                s.cursor_ = rebuilds_end;
+                continue;
+            }
+            auto& e = s.blueprint_[b];
+            auto& mt = *load_metaclass(e.metaclass_);
+            work -= site_work;
+            if (has_prerequisites(c, mt) and
+                site_ok(c, mt, e.x_, e.y_, false)) {
+                spend(consider_build(
+                    s, c, mt, e.metaclass_, e.x_, e.y_, not scored));
+            }
+        } else {
+            const int j = i - rebuilds_end;
+            const int t = j / 256;
+            auto& mt = metatable[t];
+            if (t not_eq type_checked) {
+                type_checked = t;
+                type_ok = worth_building(c, mt);
+            }
+            if (not type_ok) {
+                s.cursor_ = rebuilds_end + (t + 1) * 256;
+                continue;
+            }
+            const int x = (j % 256) / 16;
+            const int y = j % 16;
+            work -= site_work;
+            if (site_ok(c, mt, x, y, true)) {
+                spend(consider_build(s, c, mt, t, x, y, not scored));
+            }
+        }
+    }
+
+    if (s.cursor_ < builds_end) {
+        return false;
+    }
+    s.memory_.reset();
+    return true;
+}
+
+
+
+Intent planner_decide(const PlannerState& s, Coins available)
+{
+    const auto& a = s.best_affordable_;
+    const auto& b = s.best_fundable_;
+    const auto& sv = s.best_salvage_;
+
+    const bool have_a = a.intent_.kind_ not_eq Intent::Kind::none;
+    const bool have_b = b.intent_.kind_ not_eq Intent::Kind::none;
+    const bool have_sv = sv.intent_.kind_ not_eq Intent::Kind::none;
+
+    // Sell something if it pays for a much better build.
+    if (have_b and b.coins_ > available and
+        (not have_a or
+         2 * s64(b.gain_) * a.coins_ > 3 * s64(a.gain_) * b.coins_) and
+        have_sv and available + sv.coins_ >= b.coins_ and
+        s64(one + b.gain_) * (one + sv.gain_) >
+            s64(have_a ? one + a.gain_ : one) * (one + min_gain)) {
+        return sv.intent_;
+    }
+
+    if (have_a) {
+        return a.intent_;
+    }
+
+    return {};
+}
+
+
+
+bool planner_check_step(PlannerState& s,
+                        const Intent& intent,
+                        Island& self,
+                        Island& enemy,
+                        Coins available,
+                        bool& valid)
+{
+    switch (intent.kind_) {
+    case Intent::Kind::none:
+        valid = false;
+        return true;
+
+    case Intent::Kind::build: {
+        if (not s.memory_) {
+            s.memory_.emplace(allocate_memory());
+            s.stage_ = occupancy_stage;
+        }
+        auto c = context(*s.memory_, self, enemy, available);
+        if (not prepare(c, s.stage_)) {
+            return false;
+        }
+
+        auto& mt = *load_metaclass(intent.metaclass_);
+        valid = get_room_cost(&self, mt) <= available and
+                has_prerequisites(c, mt) and
+                site_ok(c, mt, intent.x_, intent.y_, false);
+        s.memory_.reset();
+        return true;
+    }
+
+    case Intent::Kind::salvage: {
+        auto room = self.get_room({intent.x_, intent.y_});
+        valid = room and length(room->characters()) == 0;
+        return true;
+    }
+    }
+
+    valid = false;
+    return true;
+}
+
+
+
+Coins planner_execute(const Intent& intent, Island& self, bool defer_repaint)
+{
+    const RoomCoord pos{intent.x_, intent.y_};
+    const bool player = is_player_island(&self);
+
+    switch (intent.kind_) {
+    case Intent::Kind::none:
+        return 0;
+
+    case Intent::Kind::build: {
+        auto mt = load_metaclass(intent.metaclass_);
+        const auto sz = (*mt)->constructed_size();
+        for (int x = pos.x; x < pos.x + sz.x; ++x) {
+            for (int y = pos.y; y < pos.y + sz.y; ++y) {
+                if (self.get_room({(u8)x, (u8)y})) {
+                    return 0;
+                }
+            }
+        }
+
+        const auto cost = get_room_cost(&self, *mt);
+        auto conf = Island::InsertRoomConf::create();
+        conf.do_repaint_ = not defer_repaint;
+        (*mt)->create(&self, pos, conf);
+
+        if (auto room = self.get_room(pos)) {
+            room->init_ai_awareness();
+            make_construction_effect(room->visual_center());
+        }
+
+        if (not PLATFORM.speaker().is_sound_playing("build0")) {
+            PLATFORM.speaker().play_sound("build0", 4);
+        }
+
+        if (player) {
+            time_stream::event::PlayerRoomCreated p;
+            p.x_ = pos.x;
+            p.y_ = pos.y;
+            APP.push_time_stream(p);
+        } else {
+            time_stream::event::OpponentRoomCreated p;
+            p.x_ = pos.x;
+            p.y_ = pos.y;
+            APP.push_time_stream(p);
+        }
+
+        return -cost;
+    }
+
+    case Intent::Kind::salvage: {
+        auto room = self.get_room(pos);
+        if (room == nullptr or length(room->characters()) not_eq 0) {
+            return 0;
+        }
+
+        const Coins refund = salvage_value(*room);
+
+        auto setup = [&](time_stream::event::RoomSalvaged& e) {
+            e.x_ = room->position().x;
+            e.y_ = room->position().y;
+            e.type_ = room->metaclass_index();
+            e.group_ = (u8)room->group();
+            e.health_.set(room->health());
+        };
+
+        if (player) {
+            time_stream::event::PlayerRoomSalvaged e;
+            setup(e);
+            APP.push_time_stream(e);
+        } else {
+            time_stream::event::OpponentRoomSalvaged e;
+            setup(e);
+            APP.push_time_stream(e);
+        }
+
+        room->on_salvage();
+        self.destroy_room(pos);
+
+        PLATFORM.speaker().play_sound("coin", 2);
+
+        return refund;
+    }
+    }
+
+    return 0;
+}
+
+
+
+} // namespace skyland

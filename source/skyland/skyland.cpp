@@ -382,7 +382,7 @@ void App::reset_mode_state()
     deferred_callbacks_.clear();
 
     // Weapons can't be selected while prep seconds remain, and the countdown
-    // only runs while a link is connected.
+    // only runs while a link is connected or in offline vs.
     auto& g = globals();
     g.multiplayer_prep_timer_ = 0;
     g.multiplayer_prep_seconds_ = 0;

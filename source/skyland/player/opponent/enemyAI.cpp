@@ -10,6 +10,7 @@
 
 
 #include "enemyAI.hpp"
+#include "battleEstimate.hpp"
 #include "number/random.hpp"
 #include "skyland/entity/drones/droneMeta.hpp"
 #include "skyland/entity/projectile/missile.hpp"
@@ -39,7 +40,9 @@
 #include "skyland/rooms/transporter.hpp"
 #include "skyland/rooms/warhead.hpp"
 #include "skyland/scene/constructionScene.hpp"
+#include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
+#include <algorithm>
 
 
 
@@ -62,6 +65,10 @@ namespace skyland
 
 
 
+static void focus_cache_clear(Island* ai_island);
+
+
+
 void EnemyAI::update(Time delta)
 {
     if (APP.player_island().is_destroyed()) {
@@ -75,6 +82,8 @@ void EnemyAI::update(Time delta)
         ai_island_ = opponent_island();
         target_island_ = &player_island();
     }
+
+    update_build(delta);
 
     if (ai_island_->power_supply() < ai_island_->power_drain()) {
 
@@ -130,6 +139,7 @@ void EnemyAI::update(Time delta)
                 if (room_update_index_ >= ai_island_->rooms().size()) {
                     room_update_index_ = 0;
                     next_action_timer_ = milliseconds(500);
+                    focus_cache_clear(ai_island_);
                 } else {
                     update_room(*ai_island_->rooms()[room_update_index_++],
                                 (*target_island_).rooms_view(),
@@ -140,6 +150,7 @@ void EnemyAI::update(Time delta)
                 }
 
             } else {
+                focus_cache_clear(ai_island_);
                 for (auto& room : ai_island_->rooms()) {
                     update_room(*room,
                                 (*target_island_).rooms_view(),
@@ -257,6 +268,59 @@ void EnemyAI::assign_weapon_target(Room& weapon,
 
 
 
+// 0 off, 1 both sides, 2 opponent only, 3 player only, like ai_build.
+static SharedVariable ai_focus("ai_focus", 0);
+
+static bool focus_weapons(Island* ai_island)
+{
+    const bool player = is_player_island(ai_island);
+    if (APP.game_mode() == App::GameMode::offline_vs and not player) {
+        return true;
+    }
+    const auto mode = ai_focus.get();
+    return mode == 1 or (mode == 2 and not player) or (mode == 3 and player);
+}
+
+
+
+namespace
+{
+// One per side and orientation, recomputed each pass over the rooms.
+struct FocusCache
+{
+    Island* target_island_ = nullptr;
+    Optional<RoomCoord> target_[2];
+    bool valid_[2] = {false, false};
+};
+FocusCache focus_cache[2];
+} // namespace
+
+
+
+static void focus_cache_clear(Island* ai_island)
+{
+    auto& fc = focus_cache[is_player_island(ai_island)];
+    fc.valid_[0] = fc.valid_[1] = false;
+}
+
+
+
+static Optional<RoomCoord>
+cached_focus_target(Island* ai_island, Island* target_island, bool vertical)
+{
+    auto& fc = focus_cache[is_player_island(ai_island)];
+    auto& target = fc.target_[vertical];
+    if (not fc.valid_[vertical] or fc.target_island_ not_eq target_island or
+        (target and not target_island->get_room(*target))) {
+        target = focus_target(*target_island, vertical);
+        fc.valid_[vertical] = true;
+        fc.target_island_ = target_island;
+    }
+    return target;
+}
+
+
+
 void EnemyAI::update_room(Room& room,
                           RoomsView rooms,
                           Player* owner,
@@ -269,6 +333,18 @@ void EnemyAI::update_room(Room& room,
         // The AI shouldn't need to care about giving directions to rooms
         // categorized as walls, because the don't really do anything special.
         return;
+    }
+
+    if (category == Room::Category::weapon and focus_weapons(ai_island) and
+        rated_dps(*room.metaclass()) > 0 and
+        weapon_lane(*room.metaclass()) not_eq Lane::ion) {
+        const bool vertical = (*room.metaclass())->weapon_orientation() ==
+                              Room::WeaponOrientation::vertical;
+        auto target = cached_focus_target(ai_island, target_island, vertical);
+        if (target) {
+            assign_weapon_target(room, *target, ai_island);
+            return;
+        }
     }
 
     // NOTE: there should never be as many as 8 boarded ai characters at
@@ -2547,6 +2623,249 @@ void EnemyAI::set_target(RoomsView rooms,
 void EnemyAI::on_room_damaged(Room& room)
 {
     Opponent::on_room_damaged(room);
+}
+
+
+
+// 0 off, 1 both sides, 2 opponent only, 3 player only (sandbox spectate).
+static SharedVariable ai_build("ai_build", 0);
+static SharedVariable ai_build_log("ai_build_log", 0);
+
+
+
+static SharedVariable ai_cursor_step_ms("ai_cursor_step_ms", 150);
+static SharedVariable ai_cursor_pause_ms("ai_cursor_pause_ms", 500);
+
+
+
+static RoomCoord cursor_target(const Intent& intent)
+{
+    RoomCoord ret{intent.x_, intent.y_};
+    if (intent.kind_ == Intent::Kind::build) {
+        ret.y += (*load_metaclass(intent.metaclass_))->constructed_size().y - 1;
+    }
+    return ret;
+}
+
+
+
+static Optional<Coins> next_build_budget;
+
+
+
+void EnemyAI::set_next_build_budget(Coins budget)
+{
+    next_build_budget = budget;
+}
+
+
+
+bool ai_build_enabled(bool on_player_island)
+{
+    if (APP.game_mode() == App::GameMode::offline_vs) {
+        return not on_player_island;
+    }
+
+    const auto mode = ai_build.get();
+    return mode == 1 or (mode == 2 and not on_player_island) or
+           (mode == 3 and on_player_island);
+}
+// percent of the island's starting value
+static SharedVariable ai_build_budget("ai_build_budget", 50);
+static SharedVariable ai_build_interval_ms("ai_build_interval_ms", 3000);
+static SharedVariable ai_build_work_per_frame("ai_build_work_per_frame", 32);
+
+
+
+void EnemyAI::on_level_start()
+{
+    release_build();
+}
+
+
+
+EnemyAI::BuildState& EnemyAI::build_state()
+{
+    static_assert(sizeof(BuildState) <= SCRATCH_BUFFER_SIZE);
+    return *reinterpret_cast<BuildState*>((*build_)->data_);
+}
+
+
+
+void EnemyAI::release_build()
+{
+    if (build_) {
+        build_state().~BuildState();
+        build_.reset();
+    }
+}
+
+
+
+void EnemyAI::update_build(Time delta)
+{
+    const bool on_player_island = is_player_island(ai_island_);
+    if (not ai_build_enabled(on_player_island) or
+        PLATFORM.network_peer().is_connected() or
+        ai_island_->is_destroyed() or target_island_->is_destroyed()) {
+        return;
+    }
+
+    if (not build_) {
+        build_.emplace(make_scratch_buffer("ai-build"));
+        auto& st = *new ((*build_)->data_) BuildState();
+        planner_snapshot(st.planner_, *ai_island_);
+
+        Coins value = 0;
+        for (auto& room : ai_island_->rooms()) {
+            value += (*room->metaclass())->cost();
+        }
+        st.budget_ = (value * ai_build_budget.get()) / 100;
+        if (next_build_budget) {
+            st.budget_ = *next_build_budget;
+            next_build_budget.reset();
+        }
+
+        st.cursor_ = {0, 13};
+        for (auto& room : ai_island_->rooms()) {
+            if ((*room->metaclass())->category() == Room::Category::power) {
+                st.cursor_ = room->position();
+                break;
+            }
+        }
+        return;
+    }
+
+    auto& st = build_state();
+
+    const Coins available = on_player_island ? APP.coins() : st.budget_;
+
+    st.cursor_anim_timer_ += delta;
+    if (st.cursor_anim_timer_ > milliseconds(200)) {
+        st.cursor_anim_timer_ -= milliseconds(200);
+        st.cursor_anim_frame_ = not st.cursor_anim_frame_;
+    }
+
+    if (st.repaint_next_) {
+        st.repaint_next_ = false;
+        ai_island_->schedule_repaint();
+        return;
+    }
+
+    if (st.pending_.kind_ not_eq Intent::Kind::none) {
+        const auto target = cursor_target(st.pending_);
+        st.cursor_timer_ += delta;
+        if (st.cursor_.x not_eq target.x or st.cursor_.y not_eq target.y) {
+            if (st.cursor_timer_ >= milliseconds(ai_cursor_step_ms.get())) {
+                st.cursor_timer_ = 0;
+                st.cursor_.x += (target.x > st.cursor_.x) -
+                                (target.x < st.cursor_.x);
+                st.cursor_.y += (target.y > st.cursor_.y) -
+                                (target.y < st.cursor_.y);
+            }
+            return;
+        }
+        if (st.cursor_timer_ < milliseconds(ai_cursor_pause_ms.get())) {
+            return;
+        }
+        bool valid = false;
+        if (not planner_check_step(st.planner_,
+                                   st.pending_,
+                                   *ai_island_,
+                                   *target_island_,
+                                   available,
+                                   valid)) {
+            return;
+        }
+        st.cursor_timer_ = 0;
+
+        const auto intent = st.pending_;
+        st.pending_ = {};
+        if (valid) {
+            carry_out(intent);
+        }
+        return;
+    }
+
+    if (not st.searching_) {
+        st.timer_ += delta;
+        if (st.timer_ < milliseconds(ai_build_interval_ms.get())) {
+            return;
+        }
+        st.timer_ = 0;
+        st.searching_ = true;
+        planner_begin(st.planner_);
+    }
+
+    if (not planner_step(st.planner_,
+                         *ai_island_,
+                         *target_island_,
+                         available,
+                         ai_build_work_per_frame.get())) {
+        return;
+    }
+    st.searching_ = false;
+
+    st.pending_ = planner_decide(st.planner_, available);
+    st.cursor_timer_ = 0;
+}
+
+
+
+void EnemyAI::carry_out(const Intent& intent)
+{
+    auto& st = build_state();
+    const bool on_player_island = is_player_island(ai_island_);
+
+    if (ai_build_log.get()) {
+        const bool build = intent.kind_ == Intent::Kind::build;
+        const char* what = "";
+        if (build) {
+            what = (*load_metaclass(intent.metaclass_))->name();
+        } else if (auto room = ai_island_->get_room({intent.x_, intent.y_})) {
+            what = (*room->metaclass())->name();
+        }
+        info(format("ai-build,%,%,%,%,%,%",
+                    APP.level_timer().whole_seconds(),
+                    on_player_island ? "player" : "opponent",
+                    build ? "build" : "salvage",
+                    what,
+                    intent.x_,
+                    intent.y_));
+    }
+
+    const auto coins = planner_execute(intent, *ai_island_, true);
+    st.repaint_next_ = intent.kind_ == Intent::Kind::build;
+    if (on_player_island) {
+        if (coins) {
+            APP.set_coins(APP.coins() + coins);
+        }
+    } else {
+        st.budget_ += coins;
+    }
+}
+
+
+
+bool EnemyAI::build_cursor(Island*& island, RoomCoord& pos, u16& icon)
+{
+    if (not build_ or ai_island_ == nullptr or ai_island_->is_destroyed() or
+        not ai_build_enabled(is_player_island(ai_island_))) {
+        return false;
+    }
+
+    auto& st = build_state();
+    island = ai_island_;
+    pos = st.cursor_;
+
+    const auto target = cursor_target(st.pending_);
+    if (st.pending_.kind_ == Intent::Kind::build and target.x == pos.x and
+        target.y == pos.y) {
+        icon = (12 * 2) + 1;
+    } else {
+        icon = (16 * 2) + st.cursor_anim_frame_;
+    }
+    return true;
 }
 
 

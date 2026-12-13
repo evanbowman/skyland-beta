@@ -10,6 +10,7 @@
 
 
 #include "startMenuScene.hpp"
+#include "offlineVsSettingsScene.hpp"
 #include "boxedDialogScene.hpp"
 #include "hibernateScene.hpp"
 #include "hideRoomsScene.hpp"
@@ -760,6 +761,18 @@ AGAIN:
                 },
                 fade_sweep);
 
+            break;
+
+        case App::GameMode::offline_vs:
+            add_option(
+
+                SYSTR(start_menu_quit)->c_str(),
+                []() -> ScenePtr {
+                    PLATFORM.fill_overlay(0);
+                    PLATFORM.screen().set_shader(passthrough_shader);
+                    return make_scene<LevelExitScene<OfflineVsSettingsScene>>();
+                },
+                fade_sweep);
             break;
 
         case App::GameMode::co_op:

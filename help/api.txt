@@ -199,6 +199,19 @@ o──────────────────────────�
 
 o────────────────────────────o
 
+ (offline-vs-opponent coins)
+
+ Generate an opponent the way
+ offline VS does for a match
+ with the given coins: the
+ island is worth up to the
+ coins, and its AI gets the
+ rest to build with. Returns
+ the island's value.
+
+
+o────────────────────────────o
+
  (opponent-generate integer)
 
  Allow the engine to
@@ -275,6 +288,56 @@ o──────────────────────────�
  representing the locations
  of rooms on the island that
  have damage.
+
+
+o────────────────────────────o
+
+ (battle-estimate attacker
+                  defender)
+
+ Rough number of seconds the
+ attacker island needs to
+ destroy every power block on
+ the defender, if neither
+ island changes. Returns nil
+ if the attacker has no
+ working weapons, or loses
+ them all before doing any
+ damage.
+
+ Both islands also dig toward
+ each other's weapons, which
+ stop firing once reached.
+ Engine var ai_attrition sets
+ the percent of fire spent on
+ that (default 50; 0 off).
+
+
+o────────────────────────────o
+
+ (ai-plan island enemy coins)
+
+ What the building AI would
+ do next for island, fighting
+ enemy, with coins to spend:
+ '(build type x y),
+ '(salvage x y), or nil.
+
+ Enable the building AI in
+ battles with:
+   (engine-set "ai_build" 1)
+
+ ai_build: 0 off, 1 every
+ AI, 2 only the opponent's,
+ 3 only an AI on the player
+ island (sandbox spectate).
+
+ The AI's cursor walks to
+ each target a tile per
+ ai_cursor_step_ms, then
+ waits ai_cursor_pause_ms
+ before acting. Searches run
+ every ai_build_interval_ms.
 
 
 o────────────────────────────o

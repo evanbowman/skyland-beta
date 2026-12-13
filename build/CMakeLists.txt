@@ -133,6 +133,8 @@ set(SOURCES
   ${SOURCE_DIR}/skyland/player/macroFreebuildTeam.cpp
   ${SOURCE_DIR}/skyland/player/opponent/opponent.cpp
   ${SOURCE_DIR}/skyland/player/opponent/enemyAI.cpp
+  ${SOURCE_DIR}/skyland/player/opponent/battleEstimate.cpp
+  ${SOURCE_DIR}/skyland/player/opponent/aiPlanner.cpp
   ${SOURCE_DIR}/skyland/player/opponent/friendlyAI.cpp
   ${SOURCE_DIR}/skyland/player/opponent/procgenEnemyAI.cpp
   ${SOURCE_DIR}/skyland/player/opponent/multiplayerPeer.cpp
@@ -167,6 +169,7 @@ set(SOURCES
   ${SOURCE_DIR}/skyland/scene/hintScene.cpp
   ${SOURCE_DIR}/skyland/scene/worldScene.cpp
   ${SOURCE_DIR}/skyland/scene/readyScene.cpp
+  ${SOURCE_DIR}/skyland/scene/aiMatchScene.cpp
   ${SOURCE_DIR}/skyland/scene/fadeInScene.cpp
   ${SOURCE_DIR}/skyland/scene/rewindScene.cpp
   ${SOURCE_DIR}/skyland/scene/debriefScene.cpp
@@ -220,6 +223,10 @@ set(SOURCES
   ${SOURCE_DIR}/skyland/scene/transportCharacterScene.cpp
   ${SOURCE_DIR}/skyland/scene/multiplayerConnectScene.cpp
   ${SOURCE_DIR}/skyland/scene/multiplayerSettingsScene.cpp
+  ${SOURCE_DIR}/skyland/scene/multiplayerModeScene.cpp
+  ${SOURCE_DIR}/skyland/scene/offlineVsSettingsScene.cpp
+  ${SOURCE_DIR}/skyland/scene/offlineVsStartScene.cpp
+  ${SOURCE_DIR}/skyland/scene/offlineVsLog.cpp
   ${SOURCE_DIR}/skyland/scene/replicatorSelectionScene.cpp
   ${SOURCE_DIR}/skyland/scene/combatDroneSetTargetScene.cpp
   ${SOURCE_DIR}/skyland/scene/levelCompleteOptionsScene.cpp

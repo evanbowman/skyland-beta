@@ -19,6 +19,8 @@
 #include "macrocosmEngine.hpp"
 #include "platform/flash_filesystem.hpp"
 #include "player/autopilotPlayer.hpp"
+#include "player/opponent/aiPlanner.hpp"
+#include "player/opponent/battleEstimate.hpp"
 #include "player/opponent/enemyAI.hpp"
 #include "player/opponent/friendlyAI.hpp"
 #include "player/opponent/procgenEnemyAI.hpp"
@@ -37,6 +39,7 @@
 #include "scene/readyScene.hpp"
 #include "scene/scriptHookScene.hpp"
 #include "scene/scriptedMenuScene.hpp"
+#include "scene/offlineVsStartScene.hpp"
 #include "scene/startAdventureScene.hpp"
 #include "scene/textEntryScene.hpp"
 #include "scene/titleScreenScene.hpp"
@@ -1763,6 +1766,13 @@ BINDING_TABLE({
 
           return L_NIL;
       }}},
+    {"offline-vs-opponent",
+     {SIG1(integer, integer),
+      [](int argc) {
+          L_EXPECT_OP(0, integer);
+          return L_INT(offline_vs_generate_opponent(
+              rng::get(rng::critical_state), L_LOAD_INT(0)));
+      }}},
     {"opponent-init",
      {SIG2(nil, rational, symbol),
       [](int argc) {
@@ -1795,6 +1805,57 @@ BINDING_TABLE({
           auto island = unwrap_isle(lisp::get_op(1));
           island->init_terrain(L_LOAD_INT(0), not script_preload_active());
 
+          return L_NIL;
+      }}},
+    {"ai-plan",
+     {SIG3(nil, wrapped, wrapped, integer),
+      [](int argc) {
+          L_EXPECT_OP(2, wrapped);
+          L_EXPECT_OP(1, wrapped);
+          L_EXPECT_OP(0, integer);
+
+          auto self = unwrap_isle(lisp::get_op(2));
+          auto enemy = unwrap_isle(lisp::get_op(1));
+          const Coins coins = L_LOAD_INT(0);
+
+          auto st = allocate_fast<PlannerState>("ai-plan");
+          planner_begin(*st);
+          while (not planner_step(*st, *self, *enemy, coins, 1000))
+              ;
+
+          const auto intent = planner_decide(*st, coins);
+
+          lisp::ListBuilder result;
+          switch (intent.kind_) {
+          case Intent::Kind::none:
+              return L_NIL;
+
+          case Intent::Kind::build:
+              result.push_back(lisp::make_symbol("build"));
+              result.push_back(lisp::make_symbol(
+                  (*load_metaclass(intent.metaclass_))->name()));
+              break;
+
+          case Intent::Kind::salvage:
+              result.push_back(lisp::make_symbol("salvage"));
+              break;
+          }
+          result.push_back(L_INT(intent.x_));
+          result.push_back(L_INT(intent.y_));
+          return result.result();
+      }}},
+    {"battle-estimate",
+     {SIG2(nil, wrapped, wrapped),
+      [](int argc) {
+          L_EXPECT_OP(1, wrapped);
+          L_EXPECT_OP(0, wrapped);
+
+          auto attacker = unwrap_isle(lisp::get_op(1));
+          auto defender = unwrap_isle(lisp::get_op(0));
+
+          if (auto ms = estimate_time_to_kill(*attacker, *defender)) {
+              return lisp::make_float(*ms / 1000.f);
+          }
           return L_NIL;
       }}},
     {"terrain",
@@ -2334,7 +2395,7 @@ BINDING_TABLE({
      {SIG1(cons, wrapped),
       [](int argc) {
           L_EXPECT_OP(0, wrapped);
-          auto island = unwrap_isle(lisp::get_op(1));
+          auto island = unwrap_isle(lisp::get_op(0));
           return L_CONS(L_INT(island->visual_origin().x.as_integer()),
                         L_INT(island->visual_origin().y.as_integer()));
       }}},

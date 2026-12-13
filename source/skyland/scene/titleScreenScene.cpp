@@ -17,6 +17,7 @@
 #include "modules/fileBrowserModule.hpp"
 #include "modules/macrocosmFreebuildModule.hpp"
 #include "multiplayerConnectScene.hpp"
+#include "multiplayerModeScene.hpp"
 #include "platform/color.hpp"
 #include "platform/flash_filesystem.hpp"
 #include "script/lisp.hpp"
@@ -159,6 +160,10 @@ TitleScreenScene::TitleScreenScene(int start_page)
 
     case 4:
         state_ = State::resume_macro;
+        break;
+
+    case 5:
+        state_ = State::resume_multiplayer;
         break;
     }
 }
@@ -925,6 +930,16 @@ ScenePtr TitleScreenScene::update(Time delta)
         x_scroll_ = -240;
         break;
 
+    case State::resume_multiplayer:
+        state_ = State::quick_fade_in;
+        menu_selection_ = 4;
+        timer_ = 0;
+        PLATFORM.load_tile1_texture("skyland_title_2_flattened");
+        PLATFORM.load_tile0_texture("skyland_title_4_flattened");
+        __draw_image(31, 0, 3, 30, 14, Layer::map_0);
+        x_scroll_ = -480;
+        break;
+
 
     case State::quick_fade_in: {
         timer_ += delta;
@@ -1545,7 +1560,7 @@ ScenePtr TitleScreenScene::update(Time delta)
                 APP.game_mode() = App::GameMode::multiplayer;
                 run_init_scripts(false);
 
-                return MultiplayerConnectScene::setup();
+                return make_scene<MultiplayerModeScene>();
             }
             }
         } else {

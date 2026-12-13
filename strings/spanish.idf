@@ -14,6 +14,17 @@ tamaño del terreno
 Esperando al otro jugador...
 frec. desconexión (seg)
 duración desconexión (seg)
+cable link
+vs sin conexión
+Lucha contra un amigo con un cable link. ¡Construye tu castillo y destruye el suyo!
+Lucha contra la CPU. Construye tu castillo mientras el enemigo se prepara. ¡Luego destruye el suyo!
+Ajustes vs sin conexión
+tamaño de isla
+pequeña
+mediana
+grande
+enorme
+isla inicial
 aire
 amplificador
 aniquilador

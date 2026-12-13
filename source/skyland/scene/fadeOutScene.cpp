@@ -115,6 +115,7 @@ ScenePtr FadeOutScene::update(Time delta)
 
         case App::GameMode::co_op:
         case App::GameMode::multiplayer:
+        case App::GameMode::offline_vs:
             return make_scene<LevelExitScene<TitleScreenScene>>();
 
         case App::GameMode::macro:
