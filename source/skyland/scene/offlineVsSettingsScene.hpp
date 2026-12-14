@@ -38,6 +38,14 @@ public:
 
     static Coins opponent_coins();
 
+    struct StartIsland
+    {
+        enum class Kind : u8 { layout, last_match, sandbox };
+        Kind kind_;
+        u8 index_;
+        Coins cost_;
+    };
+
     // The starting layout options come from layouts.lisp instead.
     struct ParameterInfo
     {
@@ -54,6 +62,9 @@ private:
     int value(u8 param) const;
     int option_count(u8 param);
     lisp::Value* layout_entry(int index);
+    void find_start_islands();
+    void preview_weather();
+    int min_size() const;
 
     enum Param : u8 {
         size,
@@ -80,6 +91,9 @@ private:
 
     // (name . rooms) from layouts.lisp
     lisp::Protected layouts_{L_NIL};
+
+    // The built-in layouts, then the last match and any saved sandboxes.
+    Buffer<StartIsland, 16> islands_;
 };
 
 

@@ -14,6 +14,8 @@
 #include "multiplayerModeScene.hpp"
 #include "offlineVsLog.hpp"
 #include "offlineVsStartScene.hpp"
+#include "platform/flash_filesystem.hpp"
+#include "saveSandboxScene.hpp"
 #include "skyland/alloc_entity.hpp"
 #include "skyland/entity/character/character.hpp"
 #include "skyland/player/opponent/enemyAI.hpp"
@@ -41,6 +43,7 @@ static const SystemString size_labels[] = {SystemString::mt_size_small,
                                            SystemString::mt_size_large,
                                            SystemString::mt_size_huge};
 static const int size_coins[] = {11000, 22000, 32000, 45000};
+static constexpr int size_count = std::size(size_coins);
 
 // Opponent coins, percent of the player's.
 static const SystemString difficulty_labels[] = {SystemString::sf_casual,
@@ -102,7 +105,7 @@ int OfflineVsSettingsScene::value(u8 param) const
 int OfflineVsSettingsScene::option_count(u8 param)
 {
     if (param == Param::layout) {
-        return lisp::length(layouts_);
+        return islands_.size();
     }
     return param_info_[param].option_count_;
 }
@@ -112,6 +115,162 @@ int OfflineVsSettingsScene::option_count(u8 param)
 lisp::Value* OfflineVsSettingsScene::layout_entry(int index)
 {
     return lisp::get_list(layouts_, index);
+}
+
+
+
+static lisp::Value* lookup(lisp::Value* alist, const char* key)
+{
+    lisp::Value* found = L_NIL;
+    lisp::l_foreach(alist, [&](lisp::Value* v) {
+        if (v->type() == lisp::Value::Type::cons and
+            v->cons().car()->type() == lisp::Value::Type::symbol and
+            str_eq(v->cons().car()->symbol().name(), key)) {
+            found = v->cons().cdr();
+        }
+    });
+    return found;
+}
+
+
+
+static StringBuffer<32> sandbox_file(int slot)
+{
+    StringBuffer<32> result("/save/sb");
+    result += stringify(slot).c_str();
+    result += ".lisp";
+    return result;
+}
+
+
+
+// Calls f(rooms, terrain, crew) with an island's rooms as (name x y ...) and
+// crew as (x y ...). crew is nil for a built-in layout.
+template <typename F>
+static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
+                         lisp::Value* layouts,
+                         F&& f)
+{
+    using Kind = OfflineVsSettingsScene::StartIsland::Kind;
+
+    if (isle.kind_ == Kind::layout) {
+        f(lisp::get_list(layouts, isle.index_)->cons().cdr(), 4, L_NIL);
+        return;
+    }
+
+    Vector<char> data;
+    const auto path = isle.kind_ == Kind::sandbox
+                          ? sandbox_file(isle.index_)
+                          : StringBuffer<32>(offline_vs_last_match_file());
+    if (flash_filesystem::read_file_data_text(path.c_str(), data) == 0) {
+        return;
+    }
+
+    lisp::VectorCharSequence seq(data);
+    lisp::read(seq);
+
+    if (isle.kind_ == Kind::last_match) {
+        auto save = lisp::get_op0();
+        auto terrain = lookup(save, "terrain");
+        if (terrain->type() == lisp::Value::Type::integer) {
+            f(lookup(save, "rooms"),
+              terrain->integer().value_,
+              lookup(save, "crew"));
+        }
+        lisp::pop_op();
+        return;
+    }
+
+    // A sandbox save is code, which builds the data when evaluated.
+    lisp::eval(lisp::get_op0());
+    auto save = lisp::get_op0();
+    auto protocol = lookup(save, "save-protocol");
+    auto rooms = lookup(save, "rooms");
+    auto terrain = lookup(save, "terrain");
+    auto crew = lookup(save, "chrs");
+    if (protocol->type() == lisp::Value::Type::integer and
+        protocol->integer().value_ > 2 and
+        rooms->type() == lisp::Value::Type::cons and
+        terrain->type() == lisp::Value::Type::cons and
+        terrain->cons().car()->type() == lisp::Value::Type::integer and
+        crew->type() == lisp::Value::Type::cons) {
+        f(rooms->cons().car(),
+          terrain->cons().car()->integer().value_,
+          crew->cons().car());
+    }
+    lisp::pop_op();
+    lisp::pop_op();
+}
+
+
+
+// What the rooms cost, not counting one power core, which comes free.
+static Coins rooms_cost(lisp::Value* rooms)
+{
+    Coins cost = 0;
+    bool free_core = false;
+    lisp::l_foreach(rooms, [&](lisp::Value* room) {
+        auto mt = load_metaclass(lisp::get_list(room, 0)->symbol().name());
+        if (not mt) {
+            return;
+        }
+        if (not free_core and str_eq((*mt)->name(), "power-core")) {
+            free_core = true;
+            return;
+        }
+        cost += (*mt)->cost();
+    });
+    return cost;
+}
+
+
+
+void OfflineVsSettingsScene::find_start_islands()
+{
+    islands_.clear();
+
+    using Kind = StartIsland::Kind;
+
+    auto add = [&](Kind kind, int index) {
+        StartIsland isle{kind, (u8)index, 0};
+        bool found = false;
+        visit_island(isle, layouts_, [&](lisp::Value* rooms, int, lisp::Value*) {
+            isle.cost_ = rooms_cost(rooms);
+            found = true;
+        });
+        if (found) {
+            islands_.push_back(isle);
+        }
+    };
+
+    const int layouts = lisp::length(layouts_);
+    for (int i = 0; i < layouts and not islands_.full(); ++i) {
+        add(Kind::layout, i);
+    }
+
+    if (flash_filesystem::file_exists(offline_vs_last_match_file())) {
+        add(Kind::last_match, 0);
+    }
+
+    for (int i = 0; i < 3 and not islands_.full(); ++i) {
+        if (flash_filesystem::file_exists(sandbox_file(i).c_str())) {
+            add(Kind::sandbox, i);
+        }
+    }
+}
+
+
+
+// The smallest size that leaves at least a quarter of the coins to spend.
+int OfflineVsSettingsScene::min_size() const
+{
+    const auto cost = islands_[params_[Param::layout]].cost_;
+    for (int i = 0; i < size_count; ++i) {
+        if (cost * 4 <= size_coins[i] * 3) {
+            return i;
+        }
+    }
+    return size_count - 1;
 }
 
 
@@ -132,6 +291,25 @@ Coins OfflineVsSettingsScene::opponent_coins()
 
 
 
+// As in the sandbox settings: shows the sky and plays the ambience of the
+// chosen weather.
+void OfflineVsSettingsScene::preview_weather()
+{
+    environment_init(value(Param::weather));
+    // Leaving the dust storm restores the clouds, which turns vertical parallax
+    // back on.
+    PLATFORM_EXTENSION(vertical_parallax_enable, false);
+    PLATFORM.screen().set_shader(APP.environment().shader());
+    PLATFORM.screen().set_shader_argument(0);
+
+    auto ambiance = APP.environment().ambiance();
+    if (not PLATFORM.speaker().is_music_playing(ambiance->c_str())) {
+        PLATFORM.speaker().stream_music(ambiance->c_str(), 0);
+    }
+}
+
+
+
 void OfflineVsSettingsScene::enter(Scene& prev)
 {
     layouts_ = APP.invoke_script("/scripts/offline_vs/layouts.lisp");
@@ -143,12 +321,15 @@ void OfflineVsSettingsScene::enter(Scene& prev)
         params_init_ = true;
     }
 
+    find_start_islands();
+
     if (params_[Param::layout] >= option_count(Param::layout)) {
         params_[Param::layout] = 0;
     }
+    params_[Param::size] = std::max(params_[Param::size], min_size());
 
     PLATFORM.screen().set_view({});
-    PLATFORM.screen().set_shader(passthrough_shader);
+    preview_weather();
     PLATFORM.load_overlay_texture("overlay_challenges");
 
     const auto title = SYSTR(mt_offline_title);
@@ -196,7 +377,30 @@ void OfflineVsSettingsScene::show_parameter(u8 line)
 
     StringBuffer<32> shown;
     if (line == Param::layout) {
-        shown = layout_entry(params_[line])->cons().car()->string().value();
+        auto& isle = islands_[params_[line]];
+        switch (isle.kind_) {
+        case StartIsland::Kind::layout:
+            shown = layout_entry(isle.index_)->cons().car()->string().value();
+            break;
+
+        case StartIsland::Kind::last_match:
+            shown = SYSTR(mt_last_match)->c_str();
+            break;
+
+        case StartIsland::Kind::sandbox: {
+            // sandbox names can be longer than the space left on the line
+            const auto name = load_sandbox_names()[isle.index_];
+            const u32 room = 28 - 2 - utf8::len(text.c_str());
+            u32 n = 0;
+            for (const char* c = name.c_str(); *c; ++c) {
+                if ((*c & 0xc0) not_eq 0x80 and n++ == room) {
+                    break;
+                }
+                shown.push_back(*c);
+            }
+            break;
+        }
+        }
     } else if (info.labels_) {
         shown = loadstr(info.labels_[params_[line]])->c_str();
     } else {
@@ -234,6 +438,11 @@ ScenePtr OfflineVsSettingsScene::update(Time delta)
     }
 
     if (p.button_down(Button::action_2)) {
+        APP.swap_environment<weather::ClearSkies>();
+        PLATFORM.screen().set_shader(passthrough_shader);
+        if (not PLATFORM.speaker().is_music_playing("unaccompanied_wind.raw")) {
+            PLATFORM.speaker().stream_music("unaccompanied_wind.raw", 0);
+        }
         return make_scene<MultiplayerModeScene>();
     }
 
@@ -248,7 +457,21 @@ ScenePtr OfflineVsSettingsScene::update(Time delta)
             not has_completed_adv_mode()) {
             index = (index + (right ? 1 : options - 1)) % options;
         }
+        if (cursor_ == Param::size and index < min_size()) {
+            index = right ? min_size() : options - 1;
+        }
         show_parameter(cursor_);
+        if (cursor_ == Param::weather) {
+            preview_weather();
+            PLATFORM.screen().schedule_fade(
+                0.7f, {ColorConstant::rich_black, false, false});
+            PLATFORM.screen().schedule_fade(
+                0.6f, {ColorConstant::rich_black, false, false});
+        }
+        if (cursor_ == Param::layout and params_[Param::size] < min_size()) {
+            params_[Param::size] = min_size();
+            show_parameter(Param::size);
+        }
     } else if (p.button_down(Button::down) and cursor_ < Param::count - 1) {
         ++cursor_;
     } else if (p.button_down(Button::up) and cursor_ > 0) {
@@ -297,7 +520,16 @@ ScenePtr OfflineVsSettingsScene::begin_match()
     PLATFORM.screen().set_shader(APP.environment().shader());
     PLATFORM.speaker().stream_music(APP.environment().music()->c_str(), 0);
 
-    APP.player_island().init_terrain(4);
+    const auto& isle = islands_[params_[Param::layout]];
+
+    // The last opponent is still drawn there, and there's no new one until
+    // prep ends.
+    for (int x = 0; x < 16; ++x) {
+        for (int y = 0; y < 16; ++y) {
+            PLATFORM.set_tile(Layer::map_1_ext, x, y, 0);
+        }
+    }
+
     APP.player_island().clear_rooms();
     offline_vs_castle_reset();
     offline_vs_log_begin(match_coins(),
@@ -308,43 +540,59 @@ ScenePtr OfflineVsSettingsScene::begin_match()
                          value(Param::faction),
                          value(Param::weather));
 
-    // (name x y), the first one is the core
-    Coins layout_cost = 0;
-    RoomCoord start{0, 13};
-    bool first = true;
-    lisp::l_foreach(layout_entry(params_[Param::layout])->cons().cdr(),
-                    [&](lisp::Value* room) {
-                        auto mt = load_metaclass(
-                            lisp::get_list(room, 0)->symbol().name());
-                        const RoomCoord pos{
-                            (u8)lisp::get_list(room, 1)->integer().value_,
-                            (u8)lisp::get_list(room, 2)->integer().value_};
-                        if (not mt) {
-                            return;
-                        }
-                        (*mt)->create(&APP.player_island(), pos);
-                        if (first) {
-                            start = pos;
-                            first = false;
-                        } else {
-                            layout_cost += (*mt)->cost();
-                        }
-                    });
-    APP.set_coins(std::max(match_coins() - layout_cost, Coins(0)));
-
     const auto race = faction == Faction::goblin  ? Character::Race::goblin
                       : faction == Faction::sylph ? Character::Race::sylph
                                                   : Character::Race::default_race;
 
-    for (u8 i = 0; i < 2; ++i) {
+    u8 crew_count = 0;
+    auto add_crew = [&](int x, int y) {
         auto chr = alloc_entity<Character>(&APP.player_island(),
                                            &APP.player(),
-                                           RoomCoord{u8(start.x + i), u8(start.y + 1)},
+                                           RoomCoord{(u8)x, (u8)y},
                                            false);
-        chr->__assign_id(i + 1);
-        chr->set_race(race);
-        APP.player_island().add_character(std::move(chr));
+        if (chr) {
+            chr->__assign_id(++crew_count);
+            chr->set_race(race);
+            APP.player_island().add_character(std::move(chr));
+        }
+    };
+
+    visit_island(
+        isle, layouts_, [&](lisp::Value* rooms, int terrain, lisp::Value* crew) {
+            APP.player_island().init_terrain(std::clamp(terrain, 4, 16));
+
+            Optional<RoomCoord> core;
+            lisp::l_foreach(rooms, [&](lisp::Value* room) {
+                auto mt =
+                    load_metaclass(lisp::get_list(room, 0)->symbol().name());
+                const RoomCoord pos{
+                    (u8)lisp::get_list(room, 1)->integer().value_,
+                    (u8)lisp::get_list(room, 2)->integer().value_};
+                if (not mt) {
+                    return;
+                }
+                (*mt)->create(&APP.player_island(), pos);
+                if (not core and (*mt)->category() == Room::Category::power) {
+                    core = pos;
+                }
+            });
+
+            lisp::l_foreach(crew, [&](lisp::Value* c) {
+                add_crew(lisp::get_list(c, 0)->integer().value_,
+                         lisp::get_list(c, 1)->integer().value_);
+            });
+
+            if (crew_count == 0 and core) {
+                add_crew(core->x, core->y + 1);
+                add_crew(core->x + 1, core->y + 1);
+            }
+        });
+
+    if (APP.player_island().terrain().size() == 0) {
+        APP.player_island().init_terrain(4);
     }
+
+    APP.set_coins(std::max(match_coins() - isle.cost_, Coins(0)));
 
     auto& g = globals();
     g.multiplayer_prep_seconds_ = value(Param::prep);

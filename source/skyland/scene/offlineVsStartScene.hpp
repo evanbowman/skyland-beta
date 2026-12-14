@@ -58,11 +58,14 @@ Coins offline_vs_generate_opponent(u32 seed, Coins coins);
 
 
 
-// Saves the player's castle (at its most valuable) to /vs/castle_<n>.lisp, for
-// tools/ai_match.py --castle. Dev mode only.
+// Keeps the player's castle as it was at its most valuable, and saves it when
+// the match ends, so that the next match can start from it. In dev mode, also
+// keeps the last few in /vs/castle_<n>.lisp, for tools/ai_match.py --castle.
 void offline_vs_castle_reset();
 void offline_vs_castle_update(Time delta);
-void offline_vs_castle_save(bool player_won);
+void offline_vs_castle_save(const char* result); // win, loss or quit
+
+const char* offline_vs_last_match_file();
 
 
 

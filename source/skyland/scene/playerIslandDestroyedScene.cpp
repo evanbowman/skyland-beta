@@ -1069,7 +1069,7 @@ void PlayerIslandDestroyedScene::enter(Scene& prev)
     if (APP.game_mode() == App::GameMode::offline_vs) {
         const bool won =
             island_ not_eq &APP.player_island() and not forced_defeat_;
-        offline_vs_castle_save(won);
+        offline_vs_castle_save(won ? "win" : "loss");
         offline_vs_log_end(won);
     }
 

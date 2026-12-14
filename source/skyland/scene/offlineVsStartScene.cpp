@@ -307,10 +307,6 @@ static void castle_snapshot()
 
 void offline_vs_castle_update(Time delta)
 {
-    if (not APP.is_developer_mode()) {
-        return;
-    }
-
     castle_timer += delta;
     if (castle_timer < seconds(1)) {
         return;
@@ -351,12 +347,15 @@ static void put_field(Vector<char>& out, const char* name, int value)
 
 
 
-void offline_vs_castle_save(bool player_won)
+const char* offline_vs_last_match_file()
 {
-    if (not APP.is_developer_mode()) {
-        return;
-    }
+    return "/save/vs_last.lisp";
+}
 
+
+
+void offline_vs_castle_save(const char* result)
+{
     auto buf = lisp::get_var(castle_var);
     if (buf->type() not_eq lisp::Value::Type::databuffer) {
         return;
@@ -368,7 +367,7 @@ void offline_vs_castle_save(bool player_won)
 
     Vector<char> out;
     put(out, "((result . ");
-    put(out, player_won ? "win" : "loss");
+    put(out, result);
     put(out, ")\n");
     put_field(out, "seconds", APP.level_timer().whole_seconds());
     put_field(out, "peak-seconds", castle_peak_seconds);
@@ -398,6 +397,13 @@ void offline_vs_castle_save(bool player_won)
     }
     put(out, "))\n");
     out.push_back('\0');
+
+    flash_filesystem::store_file_data_text(offline_vs_last_match_file(), out);
+
+    if (not APP.is_developer_mode() or str_eq(result, "quit")) {
+        offline_vs_castle_reset();
+        return;
+    }
 
     const char* counter_path = "/vs/next.txt";
     int next = 0;

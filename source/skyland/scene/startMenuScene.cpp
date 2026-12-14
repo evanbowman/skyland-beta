@@ -11,6 +11,7 @@
 
 #include "startMenuScene.hpp"
 #include "offlineVsSettingsScene.hpp"
+#include "offlineVsStartScene.hpp"
 #include "boxedDialogScene.hpp"
 #include "hibernateScene.hpp"
 #include "hideRoomsScene.hpp"
@@ -768,6 +769,7 @@ AGAIN:
 
                 SYSTR(start_menu_quit)->c_str(),
                 []() -> ScenePtr {
+                    offline_vs_castle_save("quit");
                     PLATFORM.fill_overlay(0);
                     PLATFORM.screen().set_shader(passthrough_shader);
                     return make_scene<LevelExitScene<OfflineVsSettingsScene>>();
