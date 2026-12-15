@@ -10,6 +10,7 @@
 
 
 #include "arcBolt.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
@@ -183,35 +184,42 @@ void ArcBolt::on_collision(Room& room, Vec2<u8> origin)
     };
 
     auto state = allocate<Temp>("arcbolt-fill-buffer");
-    room.parent()->plot_rooms(state->matrix_);
 
-    // Remove any room from plot if type differs from colliding room type.
-    for (u32 x = 0; x < room.parent()->terrain().size(); ++x) {
-        for (int y = 0; y < 16; ++y) {
-            if (state->matrix_[x][y]) {
-                if (room.parent()->get_room({u8(x), u8(y)})->metaclass() not_eq
-                    room.metaclass()) {
-                    state->matrix_[x][y] = 0;
+    if (absorbs_splash(room)) {
+        state->rooms_.push_back(&room);
+    } else {
+        room.parent()->plot_rooms(state->matrix_);
+
+        // Remove any room from plot if type differs from colliding room type.
+        for (u32 x = 0; x < room.parent()->terrain().size(); ++x) {
+            for (int y = 0; y < 16; ++y) {
+                if (state->matrix_[x][y]) {
+                    // Null for a room that's being plundered, which hides
+                    // itself while it's replaced.
+                    auto r = room.parent()->get_room({u8(x), u8(y)});
+                    if (not r or r->metaclass() not_eq room.metaclass()) {
+                        state->matrix_[x][y] = 0;
+                    }
                 }
             }
         }
-    }
 
-    flood_fill(state->matrix_, 16, room.position().x, room.position().y);
+        flood_fill(state->matrix_, 16, room.position().x, room.position().y);
 
-    for (u32 x = 0; x < room.parent()->terrain().size(); ++x) {
-        for (int y = 0; y < 16; ++y) {
-            if (state->matrix_[x][y] == 16) {
-                if (auto r = room.parent()->get_room({u8(x), u8(y)})) {
-                    bool found = false;
-                    for (auto& room : state->rooms_) {
-                        if (room == r) {
-                            found = true;
-                            break;
+        for (u32 x = 0; x < room.parent()->terrain().size(); ++x) {
+            for (int y = 0; y < 16; ++y) {
+                if (state->matrix_[x][y] == 16) {
+                    if (auto r = room.parent()->get_room({u8(x), u8(y)})) {
+                        bool found = false;
+                        for (auto& room : state->rooms_) {
+                            if (room == r) {
+                                found = true;
+                                break;
+                            }
                         }
-                    }
-                    if (not found) {
-                        state->rooms_.push_back(r);
+                        if (not found) {
+                            state->rooms_.push_back(r);
+                        }
                     }
                 }
             }

@@ -22,7 +22,7 @@ namespace skyland
 
 
 
-int SolarCell::factor_power(int value) const
+int SolarCell::factor_power(int value)
 {
     if (APP.environment().id() == weather::SolarStorm::id_) {
         return value * 2;

@@ -98,9 +98,11 @@ public:
     void update(Time delta) override;
 
 
-private:
-    int factor_power(int value) const;
+    // Scales power output for the current weather.
+    static int factor_power(int value);
 
+
+private:
 
     Optional<DynamicMemory<SpriteText>> power_hint_;
     Fixnum hint_x_;

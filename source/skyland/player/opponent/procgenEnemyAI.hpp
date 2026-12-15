@@ -42,6 +42,7 @@ private:
     void generate_power_sources();
     void generate_stairwells();
     void generate_secondary_rooms();
+    void generate_build_prerequisites();
     void generate_foundation();
     void generate_hull();
     void generate_weapons(int max);

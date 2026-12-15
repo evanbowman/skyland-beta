@@ -12,6 +12,7 @@
 #include "chaosCore.hpp"
 #include "containers/vector.hpp"
 #include "number/random.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/alloc_entity.hpp"
 #include "skyland/entity/explosion/coreExplosion.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
@@ -154,8 +155,13 @@ void ChaosCore::finalize()
         const int xend = clamp(position().x + size().x + 2, 0, 15);
         const int yend = clamp(position().y + size().y + 2, 0, 15);
 
+        const SplashReach reach(*parent(), position(), 2, size());
+
         for (u8 x = xstart; x < xend; ++x) {
             for (u8 y = ystart; y < yend; ++y) {
+                if (not reach.reaches(x, y)) {
+                    continue;
+                }
                 if (auto room = parent()->get_room({x, y})) {
                     room->apply_damage(10);
                     parent()->fire_create({x, y});

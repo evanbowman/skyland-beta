@@ -142,6 +142,9 @@ struct RoomProperties
         human_only = (1 << 27),
         sylph_only = (1 << 28),
         goblin_only = (1 << 29),
+
+        // Absorbs splash damage, see splash.hpp.
+        reactive = (1 << 30),
     };
 };
 

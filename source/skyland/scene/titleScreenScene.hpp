@@ -120,6 +120,7 @@ private:
         fade_modules_backout,
         resume_end,
         resume_macro,
+        resume_multiplayer,
         resume_challenges,
         macro_island_init,
         macro_island_enter,

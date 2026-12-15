@@ -10,6 +10,8 @@
 
 
 #include "worldScene.hpp"
+#include "offlineVsLog.hpp"
+#include "offlineVsStartScene.hpp"
 #include "boxedDialogScene.hpp"
 #include "easyModeRewindScene.hpp"
 #include "globals.hpp"
@@ -26,6 +28,8 @@
 #include "skyland/alloc_entity.hpp"
 #include "skyland/entity/birds/smallBird.hpp"
 #include "skyland/latency.hpp"
+#include "skyland/player/opponent/battleEstimate.hpp"
+#include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/scene/playerIslandDestroyedScene.hpp"
 #include "skyland/scene_pool.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -329,6 +333,9 @@ ScenePtr ActiveWorldScene::update(Time delta)
 
     APP.environment().update(delta);
 
+    battle_estimate_log_update();
+    ai_match_update();
+
 
     if (APP.player_island().is_destroyed()) {
         return on_player_island_destroyed();
@@ -403,6 +410,24 @@ void WorldScene::display()
 
         PLATFORM.screen().draw(cursor);
     }
+
+    auto draw_build_cursor = [](Player& p) {
+        Island* island = nullptr;
+        RoomCoord pos;
+        u16 icon = 0;
+        if (p.build_cursor(island, pos, icon) and island) {
+            Sprite cursor;
+            cursor.set_size(Sprite::Size::w16_h16);
+            cursor.set_texture_index(icon);
+            auto origin = island->visual_origin();
+            origin.x += Fixnum::from_integer(pos.x * 16);
+            origin.y += Fixnum::from_integer(pos.y * 16);
+            cursor.set_position(origin);
+            PLATFORM.screen().draw(cursor);
+        }
+    };
+    draw_build_cursor(APP.player());
+    draw_build_cursor(APP.opponent());
 
     APP.player_island().display();
 
@@ -593,14 +618,24 @@ ScenePtr WorldScene::update(Time delta)
     APP.level_timer().count_up(world_delta);
     APP.time_stream().update(world_delta);
 
+    if (APP.game_mode() == App::GameMode::offline_vs) {
+        offline_vs_castle_update(delta);
+        offline_vs_log_update(delta);
+    }
+
 
     auto& mt_prep_timer = g.multiplayer_prep_timer_;
 
     auto& mt_prep_seconds = g.multiplayer_prep_seconds_;
 
 
-    if (PLATFORM.network_peer().is_connected()) {
-        update_ping();
+    const bool offline_prep =
+        APP.game_mode() == App::GameMode::offline_vs and mt_prep_seconds;
+
+    if (PLATFORM.network_peer().is_connected() or offline_prep) {
+        if (PLATFORM.network_peer().is_connected()) {
+            update_ping();
+        }
         if (mt_prep_seconds) {
             if (APP.game_speed() not_eq GameSpeed::stopped) {
 
@@ -608,6 +643,10 @@ ScenePtr WorldScene::update(Time delta)
                 if (mt_prep_timer > seconds(1)) {
                     mt_prep_timer -= seconds(1);
                     mt_prep_seconds--;
+
+                    if (mt_prep_seconds == 0 and offline_prep) {
+                        return make_scene<OfflineVsStartScene>(false);
+                    }
 
                     if (mt_prep_seconds == 0 and
                         APP.game_mode() not_eq App::GameMode::co_op) {

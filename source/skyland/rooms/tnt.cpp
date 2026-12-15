@@ -10,6 +10,7 @@
 
 
 #include "tnt.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/exploTrail.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
@@ -245,8 +246,13 @@ void Explosive::ignite(int range, Health damage, bool spread_fire)
 
     auto targets = allocate<Buffer<Room*, 300>>("dynamite-target-bufer");
 
+    const SplashReach reach(*parent(), position(), range);
+
     for (int x = -range; x < range + 1; ++x) {
         for (int y = -range; y < range + 1; ++y) {
+            if (not reach.reaches(position().x + x, position().y + y)) {
+                continue;
+            }
             if (position().x + x < 0 or position().y + y < 0 or
                 position().x + x > 15 or position().y + y > 15) {
                 continue;

@@ -20,6 +20,7 @@
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
 #include "skyland/rooms/forcefield.hpp"
+#include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/sound.hpp"
 #include "skyland/timeStreamEvent.hpp"
@@ -176,6 +177,10 @@ void Cannonball::on_collision(Room& room, Vec2<u8> origin)
 
     if (source_ == room.parent() and is_forcefield(room.metaclass())) {
         return;
+    }
+
+    if (source_ == room.parent()) {
+        ai_match_note_self_hit(source_);
     }
 
     auto damage = (int)cannonball_damage;

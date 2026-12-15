@@ -10,6 +10,7 @@
 
 
 #include "flak.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/alloc_entity.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/entity/misc/smokePuff.hpp"
@@ -213,11 +214,18 @@ void Flak::burst(const Vec2<Fixnum>& position,
     int grid_x_start = origin_room.position().x;
     int grid_y_start = origin_room.position().y;
 
+    if (absorbs_splash(origin_room)) {
+        origin_room.apply_damage(flak_r1_damage);
+        return;
+    }
+
+    const SplashReach reach(*origin_room.parent(), origin_room.position(), 2);
+
     auto apply_damage = [&](int x_off, int y_off, Health damage) {
         auto island = origin_room.parent();
         const int x = grid_x_start + x_off;
         const int y = grid_y_start + y_off;
-        if (x >= 0 and x < 16 and y >= 0 and y < 16) {
+        if (reach.reaches(x, y)) {
             if (auto room = island->get_room({u8(x), u8(y)})) {
                 room->apply_damage(damage);
             }

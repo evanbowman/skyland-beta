@@ -1339,6 +1339,15 @@ Platform& Platform::create()
 }
 
 
+// tools/ai_match.py, same idea as regression mode
+static bool headless_ai_match()
+{
+    return extensions.has_startup_opt("--ai-match") and
+           not extensions.has_startup_opt("--watch");
+}
+
+
+
 int main(int argc, char** argv)
 {
     process_argc = argc;
@@ -1370,6 +1379,12 @@ int main(int argc, char** argv)
                 << " --compile-packages=<dir> Compile packages in directory\n"
                 << " --output=<dir>           Output to a directory\n"
                 << " --compile-verbose        Dump bytecode to standard out\n"
+                << " --ai-match=<seed>        Run one AI-vs-AI match headless, "
+                   "print the result, and exit\n"
+                << " --watch                  With --ai-match, show the match "
+                   "in a window\n"
+                << " --match-eval=<expr>      With --ai-match, evaluate lisp "
+                   "before setup\n"
                 << std::endl;
             return EXIT_SUCCESS;
         }
@@ -1392,7 +1407,8 @@ int main(int argc, char** argv)
     int initial_width = logical_width * window_scale;
     int initial_height = logical_height * window_scale;
 
-    if (not extensions.has_startup_opt("--regression") and has_window_system) {
+    if (not extensions.has_startup_opt("--regression") and
+        not headless_ai_match() and has_window_system) {
         window = SDL_CreateWindow("Skyland",
                                   SDL_WINDOWPOS_UNDEFINED,
                                   SDL_WINDOWPOS_UNDEFINED,
@@ -4341,7 +4357,8 @@ void Platform::fatal(const char* msg)
     }
 
     if (extensions.has_startup_opt("--regression") or
-        extensions.has_startup_opt("--validate-scripts")) {
+        extensions.has_startup_opt("--validate-scripts") or
+        extensions.has_startup_opt("--ai-match")) {
         exit(EXIT_FAILURE);
     }
 
@@ -4712,8 +4729,10 @@ Microseconds Platform::DeltaClock::last_delta() const
 
 Microseconds Platform::DeltaClock::reset()
 {
+    // Fixed step so that watching a seed plays out the same as running it headless.
     if (extensions.has_startup_opt("--validate-scripts") or
-        extensions.has_startup_opt("--regression")) {
+        extensions.has_startup_opt("--regression") or
+        extensions.has_startup_opt("--ai-match")) {
         return 16777;
     }
 
@@ -5836,7 +5855,7 @@ void Platform::Screen::clear()
     point_lights.clear();
 
     if (extensions.has_startup_opt("--validate-scripts") or
-        extensions.has_startup_opt("--regression")) {
+        extensions.has_startup_opt("--regression") or headless_ai_match()) {
         return;
     }
 
@@ -6423,7 +6442,7 @@ void Platform::Screen::display()
     }
 
     if (extensions.has_startup_opt("--validate-scripts") or
-        extensions.has_startup_opt("--regression")) {
+        extensions.has_startup_opt("--regression") or headless_ai_match()) {
         return;
     }
 

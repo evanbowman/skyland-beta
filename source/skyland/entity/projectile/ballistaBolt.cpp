@@ -9,6 +9,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "ballistaBolt.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -182,11 +183,13 @@ void BallistaBolt::on_collision(Room& room, Vec2<u8> origin)
     int grid_x_start = room.position().x;
     int grid_y_start = room.position().y;
 
+    const SplashReach reach(*room.parent(), room.position(), 1);
+
     auto apply_damage = [&](int x_off, int y_off, Health damage) {
         auto island = room.parent();
         const int x = grid_x_start + x_off;
         const int y = grid_y_start + y_off;
-        if (x >= 0 and x < 16 and y >= 0 and y < 16) {
+        if (reach.reaches(x, y)) {
             if (auto r = island->get_room({u8(x), u8(y)})) {
                 r->apply_damage(damage);
             }
@@ -194,10 +197,12 @@ void BallistaBolt::on_collision(Room& room, Vec2<u8> origin)
     };
 
     apply_damage(0, 0, damage);
-    apply_damage(1, 0, ballista_splash_damage);
-    apply_damage(-1, 0, ballista_splash_damage);
-    apply_damage(0, 1, ballista_splash_damage);
-    apply_damage(0, -1, ballista_splash_damage);
+    if (not absorbs_splash(room)) {
+        apply_damage(1, 0, ballista_splash_damage);
+        apply_damage(-1, 0, ballista_splash_damage);
+        apply_damage(0, 1, ballista_splash_damage);
+        apply_damage(0, -1, ballista_splash_damage);
+    }
 
     if (str_eq(room.name(), "mirror-hull")) {
         record_destroyed();

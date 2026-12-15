@@ -163,6 +163,7 @@ public:
         co_op,
         skyland_forever,
         macro,
+        offline_vs,
     };
 
 

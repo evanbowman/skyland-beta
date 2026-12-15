@@ -158,3 +158,6 @@
 
 (property-configure prop-goblin-only
                     '(nemesis decimator chaos-core))
+
+(property-configure prop-reactive
+                    '(energized-hull))

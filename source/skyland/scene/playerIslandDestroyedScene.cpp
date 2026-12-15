@@ -10,6 +10,9 @@
 
 
 #include "playerIslandDestroyedScene.hpp"
+#include "offlineVsSettingsScene.hpp"
+#include "offlineVsLog.hpp"
+#include "offlineVsStartScene.hpp"
 #include "achievementNotificationScene.hpp"
 #include "adventureLogScene.hpp"
 #include "boxedDialogScene.hpp"
@@ -855,6 +858,9 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
                 case App::GameMode::multiplayer:
                     return make_scene<LinkScene>();
 
+                case App::GameMode::offline_vs:
+                    return make_scene<LevelExitScene<OfflineVsSettingsScene>>();
+
                 default:
                     return make_scene<LevelExitScene<TitleScreenScene>>(3);
                 }
@@ -886,6 +892,9 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
 
                 case App::GameMode::multiplayer:
                     return make_scene<LevelExitScene<LinkScene>>();
+
+                case App::GameMode::offline_vs:
+                    return make_scene<LevelExitScene<OfflineVsSettingsScene>>();
 
                 case App::GameMode::co_op:
                 case App::GameMode::skyland_forever:
@@ -1056,6 +1065,13 @@ extern SharedVariable zone4_coin_yield;
 void PlayerIslandDestroyedScene::enter(Scene& prev)
 {
     WorldScene::enter(prev);
+
+    if (APP.game_mode() == App::GameMode::offline_vs) {
+        const bool won =
+            island_ not_eq &APP.player_island() and not forced_defeat_;
+        offline_vs_castle_save(won ? "win" : "loss");
+        offline_vs_log_end(won);
+    }
 
     WorldScene::notransitions();
 

@@ -11,6 +11,7 @@
 
 #include "antimatter.hpp"
 
+#include "skyland/splash.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/entity/misc/smokePuff.hpp"
 #include "skyland/entity/projectile/flak.hpp"
@@ -170,7 +171,7 @@ void Antimatter::on_collision(Room& room, Vec2<u8> origin)
 
         if (is_energized_hull) {
             room.apply_damage(70);
-            range = 1;
+            range = 0;
         } else {
             room.apply_damage(9999);
         }
@@ -193,10 +194,12 @@ void Antimatter::on_collision(Room& room, Vec2<u8> origin)
 
         static const Health damage = 58;
 
+        const SplashReach reach(*room.parent(), room.position(), range);
+
         for (int x = -range; x < range + 1; ++x) {
             for (int y = -range; y < range + 1; ++y) {
-                if (room.position().x + x < 0 or room.position().y + y < 0 or
-                    room.position().x + x > 15 or room.position().y + y > 15) {
+                if (not reach.reaches(room.position().x + x,
+                                      room.position().y + y)) {
                     continue;
                 }
 
