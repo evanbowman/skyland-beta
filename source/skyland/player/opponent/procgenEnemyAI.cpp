@@ -442,6 +442,7 @@ void ProcgenEnemyAI::generate_weapons(int max)
     int arc_count = 0;
     int forcefield_count = 0;
     int misc_cannon_count = 0;
+    int ehull_count = 0;
     [[maybe_unused]] int ion_cannon_count = 0;
     int mycelium_count = 0;
 
@@ -472,6 +473,8 @@ void ProcgenEnemyAI::generate_weapons(int max)
             ++ion_cannon_count;
         } else if (str_eq(room->name(), "mycelium")) {
             ++mycelium_count;
+        } else if (str_eq(room->name(), "energized-hull")) {
+            ++ehull_count;
         } else if (category == Room::Category::weapon) {
             ++misc_cannon_count;
         }
@@ -558,8 +561,9 @@ void ProcgenEnemyAI::generate_weapons(int max)
         enq_prob("flak-gun", flak_prob);
     }
 
-    if (forcefield_count) {
-        enq_prob("ion-cannon", 40.f + forcefield_count * 20.f);
+    if (forcefield_count or ehull_count) {
+        enq_prob("ion-cannon",
+                 40.f + forcefield_count * 20.f + ehull_count * 8.f);
     }
 
     if (levelgen_enemy_count_ > 9 and difficulty_ > 0 and
