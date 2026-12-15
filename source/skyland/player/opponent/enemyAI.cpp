@@ -42,6 +42,7 @@
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
+#include "skyland/splash.hpp"
 #include <algorithm>
 
 
@@ -85,7 +86,9 @@ void EnemyAI::update(Time delta)
 
     update_build(delta);
 
-    if (ai_island_->power_supply() < ai_island_->power_drain()) {
+    if (build_) {
+        resolve_power_shortfall(delta);
+    } else if (ai_island_->power_supply() < ai_island_->power_drain()) {
 
         // The AI will destroy the least important power-consuming rooms
         // until power balance allows it to attack again. If we destroy the
@@ -335,8 +338,10 @@ void EnemyAI::update_room(Room& room,
         return;
     }
 
+    // Arc guns pick their own targets, for the chain.
+    const bool own_aim = room_traits(*room.metaclass()) & room_trait_arc;
     if (category == Room::Category::weapon and focus_weapons(ai_island) and
-        rated_dps(*room.metaclass()) > 0 and
+        not own_aim and rated_dps(*room.metaclass()) > 0 and
         weapon_lane(*room.metaclass()) not_eq Lane::ion) {
         const bool vertical = (*room.metaclass())->weapon_orientation() ==
                               Room::WeaponOrientation::vertical;
@@ -2252,14 +2257,30 @@ void EnemyAI::set_target(RoomsView rooms,
     Room* highest_weighted_room = nullptr;
     ATP highest_weight = 0.00003_atp;
 
+    bool any_reactive = false;
+    for (auto& room : target_island->rooms()) {
+        if (absorbs_splash(*room)) {
+            any_reactive = true;
+            break;
+        }
+    }
+
     for (auto room_info : visible_rooms) {
         auto w = room_info.room_->get_atp();
+
+        Optional<SplashReach> reach;
+        if (any_reactive) {
+            const RoomCoord at{u8(room_info.x_), u8(room_info.y_)};
+            reach.emplace(*target_island, at, 2);
+        }
+        const bool splash = not absorbs_splash(*room_info.room_);
 
         auto neighbor_weight = [&](int x_offset, int y_offset) {
             const auto x = room_info.x_ + x_offset;
             const auto y = room_info.y_ + y_offset;
 
-            if (x >= 0 and x < 15 and y >= 0 and y < 15) {
+            if (splash and (not reach or reach->reaches(x, y)) and x >= 0 and
+                x < 15 and y >= 0 and y < 15) {
                 if (auto room = (*target_island).get_room({u8(x), u8(y)})) {
                     return room->get_atp();
                 }
@@ -2497,6 +2518,11 @@ void EnemyAI::set_target(RoomsView rooms,
                     w += 200.0_atp;
                 }
             }
+        }
+
+        if (absorbs_splash(*room)) {
+            // Takes the bolt alone, it won't chain.
+            w = room->get_atp();
         }
 
         if (w > highest_weight) {
@@ -2794,6 +2820,7 @@ void EnemyAI::update_build(Time delta)
         }
         st.timer_ = 0;
         st.searching_ = true;
+        st.search_for_power_ = st.planner_.power_needed_;
         planner_begin(st.planner_);
     }
 
@@ -2808,6 +2835,10 @@ void EnemyAI::update_build(Time delta)
 
     st.pending_ = planner_decide(st.planner_, available);
     st.cursor_timer_ = 0;
+    if (st.search_for_power_ and
+        ai_island_->power_supply() >= ai_island_->power_drain()) {
+        st.planner_.power_needed_ = false;
+    }
 }
 
 
@@ -2836,6 +2867,10 @@ void EnemyAI::carry_out(const Intent& intent)
 
     const auto coins = planner_execute(intent, *ai_island_, true);
     st.repaint_next_ = intent.kind_ == Intent::Kind::build;
+    if (intent.kind_ == Intent::Kind::salvage) {
+        // Usually to make way for, or pay for, something: plan it now.
+        st.timer_ = milliseconds(ai_build_interval_ms.get());
+    }
     if (on_player_island) {
         if (coins) {
             APP.set_coins(APP.coins() + coins);
@@ -2843,6 +2878,88 @@ void EnemyAI::carry_out(const Intent& intent)
     } else {
         st.budget_ += coins;
     }
+}
+
+
+
+// When building, the AI has coins: it sells rooms rather than scrapping them,
+// and looks for somewhere to put a new power room.
+void EnemyAI::resolve_power_shortfall(Time delta)
+{
+    auto& st = build_state();
+
+    if (ai_island_->power_supply() >= ai_island_->power_drain()) {
+        st.power_sell_timer_ = 0;
+        return;
+    }
+
+    if (not st.planner_.power_needed_) {
+        st.planner_.power_needed_ = true;
+        const bool pending_power =
+            st.pending_.kind_ == Intent::Kind::build and
+            (*load_metaclass(st.pending_.metaclass_))->category() ==
+                Room::Category::power;
+        if (not pending_power) {
+            st.pending_ = {};
+            st.searching_ = false;
+            st.timer_ = milliseconds(ai_build_interval_ms.get());
+        }
+    }
+
+    // Our weapons are offline until power is back, so no waiting around.
+    st.power_sell_timer_ += delta;
+    if (st.power_sell_timer_ < milliseconds(100)) {
+        return;
+    }
+    st.power_sell_timer_ = 0;
+
+    Room* sell = nullptr;
+    Room* scrap = nullptr;
+    ATP sell_atp = 0.0_atp;
+    ATP scrap_atp = 0.0_atp;
+    for (auto& room : ai_island_->rooms()) {
+        auto& mt = *room->metaclass();
+        if (mt->category() == Room::Category::power or
+            room->power_usage() <= 0) {
+            continue;
+        }
+        if (mt->properties() & RoomProperties::salvage_disallowed) {
+            continue;
+        }
+        // Radiators are cheap by ATP, but we built them for a reason.
+        auto atp = room->get_atp();
+        if (str_eq(mt->name(), "radiator")) {
+            atp = 1000000.0_atp;
+        }
+        if (not scrap or atp < scrap_atp) {
+            scrap = room.get();
+            scrap_atp = atp;
+        }
+        if (length(room->characters()) == 0 and (not sell or atp < sell_atp)) {
+            sell = room.get();
+            sell_atp = atp;
+        }
+    }
+
+    if (sell) {
+        Intent intent;
+        intent.kind_ = Intent::Kind::salvage;
+        intent.x_ = sell->position().x;
+        intent.y_ = sell->position().y;
+        carry_out(intent);
+    } else if (scrap) {
+        scrap->apply_damage(Room::health_upper_limit());
+    }
+}
+
+
+
+Optional<Coins> EnemyAI::build_coins()
+{
+    if (not build_) {
+        return nullopt();
+    }
+    return build_state().budget_;
 }
 
 

@@ -108,6 +108,7 @@
 (defconstant prop-human-only           0x8000000)
 (defconstant prop-sylph-only           0x10000000)
 (defconstant prop-goblin-only          0x20000000)
+(defconstant prop-reactive             0x40000000)
 
 
 (global '--autoload-symbols)

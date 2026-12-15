@@ -302,7 +302,7 @@ A drone specialized in targeting other drones. Combat drones are the only unit t
 Repairs blocks in a 3x3 radius around the repair drone, at a rate of 6hp per second. Also puts out fires.
 Select a reconstruction drone to choose a set of blocks to automatically rebuild. The reconstruction drone will spend resources and rebuild the selected blocks for you!
 Like a flak-gun, but as a drone!
-Emits antimatter pulses that explode when colliding with forcefields, damaging everything within range = 2. For energized-hull, smaller explosion and range = 1.
+Emits antimatter pulses that explode when colliding with forcefields, damaging everything within range = 2. Energized-hull absorbs the explosion.
 Dredging crane, salvage scrap from the flooded world below! Adventure mode only. Usable once per level, during clear weather.
 Every flying island needs a power core to stay afloat! Supplies power to your castle's structures.
 Energy from the sun! 1/2 power output during cloudy weather.
@@ -331,7 +331,7 @@ An upgraded forcefield.
 An upgraded power-core. Supplies much more energy, continues running when damaged, but is susceptible to ion damage.
 Used for restricting the movement of enemy boarding parties. Your crew may walk through doors, but not enemy units. Fireproof.
 Transport boarding parties into an enemy castle! Selects a random destination, unless you have a radar.
-Upgraded hull. Much more durable, but susceptible to ion damage.
+Reactive hull. Absorbs blasts: a hit on it doesn't spread, and splash from nearby hits stops at it, sparing the blocks behind. Weak to ion damage.
 Deals low damage, but spread over large areas. Highly destructive when used in groups against castles with thin hull.
 An upgraded workshop. Slightly lowers the construction cost of all blocks.
 While ineffective against most modern weaponry, villagers in skyland still build structures with stone, because it looks nice. Click to change style.

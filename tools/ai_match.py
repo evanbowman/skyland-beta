@@ -79,7 +79,9 @@ def describe_castle(path):
 
 
 def command(binary, seed, settings, watch=False):
-    cmd = [binary, f"--ai-match={seed}"]
+    # After a crash, macOS asks whether to reopen the app's windows, and every
+    # match then waits on that prompt.
+    cmd = [binary, f"--ai-match={seed}", "-ApplePersistenceIgnoreState", "YES"]
     if settings:
         cmd.append(f"--match-eval={match_eval(settings)}")
     if watch:
@@ -111,7 +113,9 @@ def run_one(binary, seed, settings, out_dir, timeout):
     work = os.path.join(out_dir, f"seed-{seed}")
     os.makedirs(work, exist_ok=True)
     try:
-        p = subprocess.run(command(binary, seed, settings), cwd=work,
+        # Keeps each match out of the Dock and from taking keyboard focus.
+        env = dict(os.environ, SDL_MAC_BACKGROUND_APP="1")
+        p = subprocess.run(command(binary, seed, settings), cwd=work, env=env,
                            capture_output=True, text=True, timeout=timeout)
         text = p.stdout + p.stderr
     except subprocess.TimeoutExpired as e:
@@ -211,7 +215,8 @@ def main():
     run = sub.add_parser("run", parents=[common],
                          help="run a batch of headless matches")
     run.add_argument("--seeds", default="1-50")
-    run.add_argument("--jobs", type=int, default=os.cpu_count())
+    run.add_argument("--jobs", type=int,
+                     default=max(1, (os.cpu_count() or 2) // 2))
     run.add_argument("--out", default=DEFAULT_OUT)
     run.add_argument("--timeout", type=int, default=120,
                      help="real seconds before a match counts as hung")

@@ -1176,6 +1176,7 @@ void ProcgenEnemyAI::generate_hull()
     int flak_count = 0;
     int arc_count = 0;
     int fire_count = 0;
+    int splash_count = 0;
 
     for (auto& room : APP.player_island().rooms()) {
         if (str_eq(room->name(), "missile-silo") or
@@ -1198,6 +1199,8 @@ void ProcgenEnemyAI::generate_hull()
         } else if (str_eq(room->name(), "fire-charge")) {
             ++fire_count;
             ++lateral_count;
+        } else if (str_eq(room->name(), "incinerator")) {
+            ++splash_count;
         }
         if (str_eq(room->name(), "rocket-bomb")) {
             ++bomb_count;
@@ -1206,6 +1209,9 @@ void ProcgenEnemyAI::generate_hull()
 
     const int max_identical =
         std::max({cannon_count, flak_count, arc_count, fire_count});
+
+    splash_count += flak_count + arc_count + fire_count;
+    int reactive_left = splash_count >= 4 ? 1 + core_count_ : 0;
 
     bool missile_defense = false;
 
@@ -1320,7 +1326,12 @@ void ProcgenEnemyAI::generate_hull()
                         }
                     }
 
-                    if (not place_mhull and arc_count > 4) {
+                    bool place_ehull = false;
+                    if (not place_mhull and reactive_left and
+                        x % 2 not_eq y % 2) {
+                        // Against lots of splash weapons.
+                        place_ehull = true;
+                    } else if (not place_mhull and arc_count > 4) {
                         place_bhull = x % 2 not_eq y % 2;
                     }
 
@@ -1333,6 +1344,9 @@ void ProcgenEnemyAI::generate_hull()
 
                         if (place_mhull) {
                             mhull->create(APP.opponent_island(), {x, y});
+                        } else if (place_ehull) {
+                            --reactive_left;
+                            ehull->create(APP.opponent_island(), {x, y});
                         } else if (place_bhull) {
                             bhull->create(APP.opponent_island(), {x, y});
                         } else {
@@ -1800,9 +1814,14 @@ void ProcgenEnemyAI::generate_secondary_rooms()
 {
     // Rebuilding the advanced rooms needs a workshop or manufactory.
     if (ai_build_enabled(false)) {
-        if (levelgen_enemy_count_ > 8 and rng::choice<2>(rng_source_)) {
+        auto& isle = *APP.opponent_island();
+        const bool large = levelgen_enemy_count_ >= 10;
+        const bool medium = levelgen_enemy_count_ >= 4;
+        if (isle.manufactory_count() == 0 and
+            (large or (medium and rng::choice<2>(rng_source_)))) {
             place_room_adjacent("manufactory");
-        } else {
+        }
+        if (isle.manufactory_count() + isle.workshop_count() == 0) {
             place_room_adjacent("workshop");
         }
     }

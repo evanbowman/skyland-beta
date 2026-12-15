@@ -309,7 +309,10 @@ void offline_vs_log_update(Time delta)
              " opponent-kills-in " +
              seconds_text(estimate_time_to_kill(*APP.opponent_island(),
                                                 APP.player_island())) +
-             " coins " + std::to_string(APP.coins()));
+             " coins " + std::to_string(APP.coins()) + " opponent-coins " +
+             (APP.opponent().build_coins()
+                  ? std::to_string(*APP.opponent().build_coins())
+                  : std::string("-")));
     }
 
     if (vs_log.flush_timer_ >= seconds(5)) {

@@ -298,6 +298,25 @@ static void castle_snapshot()
         }
     }
 
+    // Sorted, so that an unchanged island saves the same text and the save can
+    // be skipped.
+    auto sort = [](u8* items, int count, int width) {
+        for (int i = 1; i < count; ++i) {
+            for (int j = i; j > 0; --j) {
+                u8* a = items + (j - 1) * width;
+                u8* b = items + j * width;
+                if (memcmp(a + width - 2, b + width - 2, 2) <= 0) {
+                    break;
+                }
+                for (int k = 0; k < width; ++k) {
+                    std::swap(a[k], b[k]);
+                }
+            }
+        }
+    };
+    sort(rooms, room_count, 3);
+    sort(crew, crew_count, 2);
+
     data[0] = isle.terrain().size();
     data[1] = room_count;
     data[2] = crew_count;
@@ -374,6 +393,8 @@ void offline_vs_castle_save(const char* result)
     put_field(out, "peak-value", castle_peak);
     put_field(out, "coins", OfflineVsSettingsScene::match_coins());
     put_field(out, "opponent-coins", OfflineVsSettingsScene::opponent_coins());
+    const u32 island_start = out.size();
+    put_field(out, "faction", (int)APP.faction());
     put_field(out, "terrain", data[0]);
 
     put(out, " (crew");
@@ -398,7 +419,35 @@ void offline_vs_castle_save(const char* result)
     put(out, "))\n");
     out.push_back('\0');
 
-    flash_filesystem::store_file_data_text(offline_vs_last_match_file(), out);
+    // Only the island matters to the next match, so leave the file alone
+    // unless the island changed.
+    bool changed = true;
+    Vector<char> prev;
+    if (flash_filesystem::read_file_data_text(offline_vs_last_match_file(),
+                                              prev)) {
+        static const char marker[] = " (faction";
+        const u32 marker_len = sizeof marker - 1;
+        for (u32 i = 0; i + marker_len <= prev.size(); ++i) {
+            bool match = true;
+            for (u32 k = 0; k < marker_len; ++k) {
+                if (prev[i + k] not_eq marker[k]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                changed = prev.size() - i not_eq out.size() - island_start;
+                for (u32 k = 0; not changed and i + k < prev.size(); ++k) {
+                    changed = prev[i + k] not_eq out[island_start + k];
+                }
+                break;
+            }
+        }
+    }
+    if (changed) {
+        flash_filesystem::store_file_data_text(offline_vs_last_match_file(),
+                                               out);
+    }
 
     if (not APP.is_developer_mode() or str_eq(result, "quit")) {
         offline_vs_castle_reset();

@@ -75,6 +75,9 @@ static WeaponStats weapon_tab[] = {
 
 
 
+
+
+
 static constexpr u8 roof_hull = 1;
 static constexpr u8 roof_stacked = 2;
 
@@ -94,6 +97,7 @@ struct Traits
 
 static constexpr u8 trait_ion_cannon = 4;
 static constexpr u8 trait_nemesis = 8;
+static constexpr u8 trait_decimator = 32;
 static constexpr u8 trait_known = 0x80;
 
 static EXT_WORKRAM_DATA Traits trait_tab[128];
@@ -122,6 +126,14 @@ static Traits find_traits(RoomMeta& mt)
     if (str_eq(name, "nemesis")) {
         t.flags_ |= trait_nemesis;
     }
+    if (str_eq(name, "decimator")) {
+        t.flags_ |= trait_decimator;
+    }
+    if (str_eq(name, "arc-gun")) {
+        t.flags_ |= room_trait_arc;
+    }
+
+
     if (str_eq(name, "solar-cell")) {
         t.flags_ |= room_trait_solar;
     }
@@ -150,7 +162,8 @@ static Traits traits(RoomMeta& mt)
 
 u8 room_traits(RoomMeta& mt)
 {
-    return traits(mt).flags_ & (room_trait_solar | room_trait_tech);
+    return traits(mt).flags_ &
+           (room_trait_solar | room_trait_tech | room_trait_arc);
 }
 
 
@@ -209,6 +222,7 @@ Lane weapon_lane(RoomMeta& mt)
 
 static constexpr u8 ion_sensitive = 1;
 static constexpr u8 ion_cancels = 2;
+static constexpr u8 ion_reactive = 3; // takes a third more from ion bursts
 
 
 
@@ -226,9 +240,24 @@ static u8 ion_kind(RoomMeta& mt)
         return ion_cancels;
     }
     if (props & RoomProperties::accepts_ion_damage) {
-        return ion_sensitive;
+        return props & RoomProperties::reactive ? ion_reactive : ion_sensitive;
     }
     return 0;
+}
+
+
+
+static bool takes_ion(u8 kind)
+{
+    return kind == ion_sensitive or kind == ion_reactive;
+}
+
+
+
+// Health as ion fire sees it.
+static int ion_hp(const DefenseModel& m, int r)
+{
+    return m.ion_[r] == ion_reactive ? m.hp_[r] * 3 / 4 : m.hp_[r];
 }
 
 
@@ -246,7 +275,9 @@ s32 reload_ms(RoomMeta& mt)
 
 s32 rated_dps(RoomMeta& mt)
 {
-    if (mt->category() not_eq Room::Category::weapon) {
+    if (mt->category() not_eq Room::Category::weapon or
+        // Useless without crew to fly it, which the AI won't arrange.
+        traits(mt).flags_ & trait_decimator) {
         return 0;
     }
     auto s = weapon_stats(mt);
@@ -273,7 +304,29 @@ static s32 room_dps(Room& room, Lane& lane)
         room.is_powered_down()) {
         return 0;
     }
-    const auto reload = room.reload_interval();
+
+    if (traits(*mt).flags_ & trait_decimator) {
+        // Seven bursts, 200ms apart, then the full reload. It only charges
+        // with one of its own crew aboard.
+        bool pilot = false;
+        for (auto& chr : room.characters()) {
+            if (chr->owner() == &room.parent()->owner()) {
+                pilot = true;
+            }
+        }
+        const auto reload = reload_ms(*mt);
+        if (not pilot or reload <= 0) {
+            return 0;
+        }
+        lane = Lane::horizontal;
+        return s64(shot_damage(*mt)) * 7 * 1000000 / (reload + 6 * 200);
+    }
+
+    auto reload = room.reload_interval();
+    if (reload <= 1) {
+        // Room's default, for rooms that don't track a reload of their own.
+        reload = Time(reload_ms(*mt)) * 1000;
+    }
     if (reload <= 0) {
         return 0;
     }
@@ -415,17 +468,17 @@ static int row_cost(const DefenseModel& m,
         cost += m.hp_[r];
         if (m.ion_[r] == ion_cancels) {
             fizzled = true;
-        } else if (m.ion_[r] == ion_sensitive and not fizzled) {
-            ion_cost += m.hp_[r];
+        } else if (takes_ion(m.ion_[r]) and not fizzled) {
+            ion_cost += ion_hp(m, r);
         }
         last = r;
         if (mark) {
             kill(m, alive, r, dirty);
         }
     }
-    const bool kills = m.ion_[t] == ion_sensitive and not fizzled;
+    const bool kills = takes_ion(m.ion_[t]) and not fizzled;
     if (ion) {
-        *ion = ion_cost + (kills ? m.hp_[t] : 0);
+        *ion = ion_cost + (kills ? ion_hp(m, t) : 0);
     }
     if (ion_kills) {
         *ion_kills = kills;
@@ -450,7 +503,7 @@ static void mark_ion_row(const DefenseModel& m,
         if (r == t or m.ion_[r] == ion_cancels) {
             break;
         }
-        if (m.ion_[r] == ion_sensitive) {
+        if (takes_ion(m.ion_[r])) {
             kill(m, alive, r, dirty);
         }
     }

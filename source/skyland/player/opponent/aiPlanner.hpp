@@ -89,6 +89,17 @@ struct PlannerState
     };
     Scoring scoring_;
 
+    // How much more an arc gun is worth than its damage, against this enemy.
+    // In 16ths.
+    u8 arc_;
+
+    // Set by the AI while its power drain exceeds supply: only build power.
+    bool power_needed_;
+
+    // A radiator against boarders, or a room to clear for one. Takes priority.
+    Intent counter_;
+    RoomCoord cleared_; // where we last cleared for one
+
     Candidate best_affordable_;
     Candidate best_fundable_; // if we sold something first
     Candidate best_salvage_;

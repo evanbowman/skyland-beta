@@ -13,6 +13,8 @@
 
 
 #include "number/numeric.hpp"
+#include "optional.hpp"
+#include "skyland/types.hpp"
 #include "platform/button.hpp"
 #include "skyland/coord.hpp"
 #include <optional>
@@ -214,6 +216,13 @@ public:
     virtual bool build_cursor(Island*& island, RoomCoord& pos, u16& icon)
     {
         return false;
+    }
+
+
+    // Coins left for building, for opponents that build.
+    virtual Optional<Coins> build_coins()
+    {
+        return nullopt();
     }
 
 

@@ -80,7 +80,7 @@ struct DefenseModel
     u8 h_[capacity];
     bool power_[capacity];
     bool alive_[capacity];
-    u8 ion_[capacity]; // 0, ion_sensitive, or ion_cancels
+    u8 ion_[capacity]; // 0, ion_sensitive, ion_cancels, or ion_reactive
     u8 roof_[capacity]; // missile resistance, see roof_kind
     u8 count_;
 
@@ -90,7 +90,9 @@ struct DefenseModel
 
 static constexpr u8 room_trait_solar = 1;
 static constexpr u8 room_trait_tech = 2; // workshop or manufactory
+static constexpr u8 room_trait_arc = 16;
 u8 room_traits(RoomMeta& mt);
+
 
 
 

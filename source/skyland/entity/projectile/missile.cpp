@@ -10,6 +10,7 @@
 
 
 #include "missile.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
@@ -396,11 +397,13 @@ void RocketBomb::burst(const Vec2<Fixnum>& position, Room& origin_room)
     int grid_x_start = origin_room.position().x;
     int grid_y_start = origin_room.position().y;
 
+    const SplashReach reach(*origin_room.parent(), origin_room.position(), 1);
+
     auto apply_damage = [&](int x_off, int y_off, Health damage) {
         auto island = origin_room.parent();
         const int x = grid_x_start + x_off;
         const int y = grid_y_start + y_off;
-        if (x >= 0 and x < 16 and y >= 0 and y < 16) {
+        if (reach.reaches(x, y)) {
             if (auto room = island->get_room({u8(x), u8(y)})) {
                 if (str_cmp(room->name(), "stacked-hull") == 0) {
                     room->apply_damage(damage / 4);
@@ -413,6 +416,10 @@ void RocketBomb::burst(const Vec2<Fixnum>& position, Room& origin_room)
     };
 
     apply_damage(0, 0, rocket_bomb_impact_damage);
+
+    if (absorbs_splash(origin_room)) {
+        return;
+    }
 
     apply_damage(1, 0, rocket_bomb_splash_damage);
     apply_damage(-1, 0, rocket_bomb_splash_damage);
@@ -488,11 +495,13 @@ void ClumpMissile::burst(const Vec2<Fixnum>& position, Room& origin_room)
     int grid_x_start = origin_room.position().x;
     int grid_y_start = origin_room.position().y;
 
+    const SplashReach reach(*origin_room.parent(), origin_room.position(), 1);
+
     auto apply_damage = [&](int x_off, int y_off, Health damage) {
         auto island = origin_room.parent();
         const int x = grid_x_start + x_off;
         const int y = grid_y_start + y_off;
-        if (x >= 0 and x < 16 and y >= 0 and y < 16) {
+        if (reach.reaches(x, y)) {
             if (auto room = island->get_room({u8(x), u8(y)})) {
                 if (str_cmp(room->name(), "stacked-hull") == 0) {
                     room->apply_damage(damage / 4);
@@ -505,10 +514,12 @@ void ClumpMissile::burst(const Vec2<Fixnum>& position, Room& origin_room)
 
     apply_damage(0, 0, 40);
 
-    apply_damage(1, 0, 16);
-    apply_damage(-1, 0, 16);
-    apply_damage(0, 1, 16);
-    apply_damage(0, -1, 16);
+    if (not absorbs_splash(origin_room)) {
+        apply_damage(1, 0, 16);
+        apply_damage(-1, 0, 16);
+        apply_damage(0, 1, 16);
+        apply_damage(0, -1, 16);
+    }
 
     spawn_bomblets(origin_room.parent(), sprite_.get_position());
 }

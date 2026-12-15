@@ -110,6 +110,16 @@ struct Context
 
 
 
+static s32 arc_dps(const PlannerState& s, RoomMeta& mt, s32 dps)
+{
+    if (room_traits(mt) & room_trait_arc) {
+        return (s64(dps) * s.arc_) >> 4;
+    }
+    return dps;
+}
+
+
+
 // Rough relative costs, for the per-frame work budget.
 static constexpr int site_work = 1;
 static constexpr int score_work = 32;
@@ -142,12 +152,30 @@ static bool has_prerequisites(Context& c, RoomMeta& mt)
         c.manufactories_ == 0) {
         return false;
     }
+    // Only one per island: a second one destroys one of the two.
+    static const auto backup = metaclass_index("backup-core");
+    if (&mt == load_metaclass(backup)) {
+        for (auto& room : c.self_.rooms()) {
+            if (room->metaclass() == &mt) {
+                return false;
+            }
+        }
+    }
     // Solar cells at night.
     if (room_traits(mt) & room_trait_solar and
         SolarCell::factor_power(10) == 0) {
         return false;
     }
     return not c.self_.rooms().full() and can_power(c, mt);
+}
+
+
+
+static bool restores_power(Context& c, RoomMeta& mt)
+{
+    // A backup core makes no power while any other power room stands.
+    static const auto backup = metaclass_index("backup-core");
+    return mt->consumes_power() < 0 and &mt not_eq load_metaclass(backup);
 }
 
 
@@ -175,6 +203,17 @@ static bool worth_building(Context& c, RoomMeta& mt)
 
     default:
         return false;
+    }
+
+    if (props & RoomProperties::cancels_ion_damage) {
+        // Flimsy as a wall, only worth it against ion fire.
+        bool ion = false;
+        for (int i = 0; i < c.their_arms_.count_; ++i) {
+            ion |= c.their_arms_.weapons_[i].lane_ == (u8)Lane::ion;
+        }
+        if (not ion) {
+            return false;
+        }
     }
 
     return has_prerequisites(c, mt);
@@ -280,8 +319,10 @@ static void mark_fire_lanes(Context& c, Room& weapon)
     const u8 lane = weapon_lane(*weapon.metaclass()) == Lane::ion ? ion_lane
                                                                    : fire_lane;
     auto mark = [&](int x, int y) {
-        if (c.occupied_[x][y] == 0) {
-            c.occupied_[x][y] = lane;
+        auto& v = c.occupied_[x][y];
+        // Ion lanes are the stricter: forcefields may sit in a cannon's lane.
+        if (v == 0 or (lane == ion_lane and v == fire_lane)) {
+            v = lane;
         }
         return true;
     };
@@ -291,6 +332,29 @@ static void mark_fire_lanes(Context& c, Room& weapon)
         Vec2<int> from, to;
         shot_path(c, p.x, p.y, sz, weapon.get_target(), from, to);
         trace_shot(from, to, p.x, p.x + sz.x, mark);
+        if (lane == ion_lane) {
+            // Ion cannons choose their own targets, anywhere on the enemy
+            // island, and a burst stops at our own forcefields. Keep clear
+            // the spread of shots across its rows, not just this one.
+            int top = 16;
+            int bottom = -1;
+            for (int x = 0; x < 16; ++x) {
+                for (int y = 0; y < 16; ++y) {
+                    if (c.theirs_.grid_[x][y]) {
+                        top = std::min(top, y);
+                        bottom = std::max(bottom, y);
+                    }
+                }
+            }
+            const u8 tx = c.enemy_core_ ? c.enemy_core_->x : 0;
+            if (bottom >= 0) {
+                for (int row : {top, (top + bottom) / 2, bottom}) {
+                    shot_path(
+                        c, p.x, p.y, sz, RoomCoord{tx, (u8)row}, from, to);
+                    trace_shot(from, to, p.x, p.x + sz.x, mark);
+                }
+            }
+        }
         break;
     }
 
@@ -428,7 +492,10 @@ static void offer_build(PlannerState& s,
                         s32 my_ttk,
                         s32 their_ttk)
 {
-    const auto gain = relative_gain(c, their_ttk, my_ttk);
+    auto gain = relative_gain(c, their_ttk, my_ttk);
+    if (s.power_needed_) {
+        gain = std::max(gain, min_gain);
+    }
     if (gain < min_gain) {
         return;
     }
@@ -529,6 +596,40 @@ static bool guards_power(const DefenseModel& m, int x, int y, Vec2<u8> sz)
 }
 
 
+// Power rooms on the roof or the front face go first, even if the enemy can't
+// shoot them yet.
+static bool exposed(Context& c, int x, int y, Vec2<u8> sz)
+{
+    const bool enemy_right = is_player_island(&c.self_);
+    for (int cx = x; cx < x + sz.x; ++cx) {
+        bool covered = false;
+        for (int cy = 0; cy < y and not covered; ++cy) {
+            covered = c.self_.get_room({(u8)cx, (u8)cy});
+        }
+        if (not covered) {
+            return true;
+        }
+    }
+    for (int cy = y; cy < y + sz.y; ++cy) {
+        bool covered = false;
+        if (enemy_right) {
+            for (int cx = x + sz.x; cx < 16 and not covered; ++cx) {
+                covered = c.self_.get_room({(u8)cx, (u8)cy});
+            }
+        } else {
+            for (int cx = 0; cx < x and not covered; ++cx) {
+                covered = c.self_.get_room({(u8)cx, (u8)cy});
+            }
+        }
+        if (not covered) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+
 // Returns the work done, or -1 if this one needs a frame to itself.
 static int consider_build(PlannerState& s,
                           Context& c,
@@ -540,7 +641,12 @@ static int consider_build(PlannerState& s,
 {
     const RoomCoord pos{(u8)x, (u8)y};
 
-    const auto dps = rated_dps(mt);
+    if (mt->category() == Room::Category::power and
+        exposed(c, x, y, mt->constructed_size())) {
+        return site_work;
+    }
+
+    const auto dps = arc_dps(s, mt, rated_dps(mt));
     const bool counts = mt->category() == Room::Category::power or
                         guards_power(c.mine_, x, y, mt->constructed_size());
 
@@ -569,15 +675,6 @@ static int consider_build(PlannerState& s,
     }
     if (dps > 0) {
         arsenal_push(c.scratch_, c.mine_, k, dps, weapon_lane(mt));
-        auto& a = c.scratch_;
-        // Somewhere it'd be shot down before it ever fired. A player would
-        // notice it and do exactly that.
-        if (a.count_ and a.weapons_[a.count_ - 1].room_ == k and
-            time_to_reach(a.weapons_[a.count_ - 1], c.their_arms_) <
-                reload_ms(mt)) {
-            model_pop(c.mine_);
-            return score_work;
-        }
     }
 
     // A power room they can shoot out at once just wastes the coins.
@@ -616,6 +713,14 @@ static int consider_build(PlannerState& s,
 
 
 
+static const RoomMeta* radiator_meta()
+{
+    static const auto index = metaclass_index("radiator");
+    return load_metaclass(index);
+}
+
+
+
 static Room* salvageable(Context& c, int index)
 {
     const RoomCoord pos{c.mine_.x_[index], c.mine_.y_[index]};
@@ -628,7 +733,7 @@ static Room* salvageable(Context& c, int index)
     // Workshops don't show up in the estimate, but we need them to build
     // anything good.
     if (mt->category() == Room::Category::power or
-        room_traits(mt) & room_trait_tech or
+        &mt == radiator_meta() or room_traits(mt) & room_trait_tech or
         mt->properties() & RoomProperties::salvage_disallowed or
         length(room->characters()) not_eq 0) {
         return nullptr;
@@ -731,6 +836,7 @@ void planner_begin(PlannerState& s)
     s.best_salvage_ = {};
     s.max_refund_ = 0;
     s.scoring_ = {};
+    s.counter_ = {};
 }
 
 
@@ -783,7 +889,106 @@ static constexpr u8 occupancy_stage = 7;
 
 
 // One step per call, returns true when done.
-static bool prepare(Context& c, u8& stage)
+// Same-type rooms touching the start room, which an arc bolt would chain
+// through.
+static int room_group(const DefenseModel& t, const u8* type, int start, u8* seen)
+{
+    u8 queue[DefenseModel::capacity];
+    int count = 0;
+    queue[count++] = start;
+    seen[start] = 1;
+    for (int q = 0; q < count; ++q) {
+        const int r = queue[q];
+        const int x0 = t.x_[r];
+        const int y0 = t.y_[r];
+        const int w = t.w_[r];
+        const int h = t.h_[r];
+        auto visit = [&](int x, int y) {
+            if (x < 0 or x > 15 or y < 0 or y > 15) {
+                return;
+            }
+            const int n = t.grid_[x][y] - 1;
+            if (n >= 0 and not seen[n] and type[n] == type[start]) {
+                seen[n] = 1;
+                queue[count++] = n;
+            }
+        };
+        for (int x = x0; x < x0 + w; ++x) {
+            visit(x, y0 - 1);
+            visit(x, y0 + h);
+        }
+        for (int y = y0; y < y0 + h; ++y) {
+            visit(x0 - 1, y);
+            visit(x0 + w, y);
+        }
+    }
+    return count;
+}
+
+
+
+// An arc bolt hits every room in a same-type group, and a group of their
+// weapons is worth knocking out together.
+static void scan_arc_targets(PlannerState& s, Context& c)
+{
+    auto& t = c.theirs_;
+    u8 type[DefenseModel::capacity];
+    u8 weapon[DefenseModel::capacity];
+    u8 decoration[DefenseModel::capacity];
+    u8 seen[DefenseModel::capacity] = {};
+    int i = 0;
+    for (auto& room : c.enemy_.rooms()) {
+        if (i == t.count_) {
+            break;
+        }
+        auto& mt = *room->metaclass();
+        type[i] = room->metaclass_index();
+        weapon[i] = mt->category() == Room::Category::weapon;
+        decoration[i] =
+            room->is_decoration() and not str_eq(mt->name(), "masonry");
+        ++i;
+    }
+
+    // Arc bolts stop at the first room in the row.
+    int group = 0;
+    for (int y = 0; y < 16; ++y) {
+        int first = -1;
+        for (int k = 0; k < 16 and first < 0; ++k) {
+            const int n = t.grid_[t.from_right_ ? 15 - k : k][y] - 1;
+            if (n >= 0 and not decoration[n]) {
+                first = n;
+            }
+        }
+        if (first >= 0 and weapon[first] and not seen[first]) {
+            group = std::max(group, room_group(t, type, first, seen));
+        }
+    }
+
+    s.arc_ = group >= 2 ? std::min(group, 4) * 16 : 16;
+}
+
+
+
+static void scale_arc_guns(PlannerState& s, Context& c)
+{
+    int i = 0;
+    int j = 0;
+    auto& a = c.my_arms_;
+    for (auto& room : c.self_.rooms()) {
+        if (i == c.mine_.count_ or j == a.count_) {
+            break;
+        }
+        if (a.weapons_[j].room_ == i) {
+            auto& w = a.weapons_[j++];
+            w.dps_ = arc_dps(s, *room->metaclass(), w.dps_);
+        }
+        ++i;
+    }
+}
+
+
+
+static bool prepare(PlannerState& s, Context& c, u8& stage)
 {
     switch (stage++) {
     case 0:
@@ -800,6 +1005,8 @@ static bool prepare(Context& c, u8& stage)
 
     case 3:
         arsenal(c.enemy_, c.theirs_, c.their_arms_);
+        scan_arc_targets(s, c);
+        scale_arc_guns(s, c);
         break;
 
     case 4:
@@ -859,6 +1066,147 @@ static bool prepare(Context& c, u8& stage)
 
 
 
+// Things we'd give up to make room for a radiator.
+static bool clearable(Room& room)
+{
+    auto& mt = *room.metaclass();
+    if (length(room.characters()) or
+        mt->properties() & RoomProperties::salvage_disallowed) {
+        return false;
+    }
+    if (mt->category() == Room::Category::decoration) {
+        return true;
+    }
+    const char* n = mt->name();
+    return str_eq(n, "masonry") or str_eq(n, "plundered-room") or
+           str_eq(n, "stairwell") or str_eq(n, "stairwell+") or
+           str_eq(n, "stairwell++") or str_eq(n, "ladder") or
+           str_eq(n, "ladder+");
+}
+
+
+
+// Radiators hurt everyone nearby, so only where boarders outnumber our crew.
+static void counter_boarding(PlannerState& s, Context& c)
+{
+    if (s.power_needed_) {
+        return;
+    }
+
+    struct Pos
+    {
+        u8 x_;
+        u8 y_;
+    };
+    Pos hostile[24];
+    Pos own[24];
+    int hn = 0;
+    int on = 0;
+    auto owner = &c.self_.owner();
+    int radiators = 0;
+    for (auto& room : c.self_.rooms()) {
+        if (room->metaclass() == radiator_meta()) {
+            ++radiators;
+        }
+        for (auto& chr : room->characters()) {
+            const auto p = chr->grid_position();
+            if (chr->owner() == owner) {
+                if (on < 24) {
+                    own[on++] = {p.x, p.y};
+                }
+            } else if (hn < 24) {
+                hostile[hn++] = {p.x, p.y};
+            }
+        }
+    }
+    if (hn < 2 or hn < on or radiators >= 2) {
+        return;
+    }
+
+    auto& mt = *const_cast<RoomMeta*>(radiator_meta());
+    if (not has_prerequisites(c, mt) or
+        get_room_cost(&c.self_, mt) > c.available_) {
+        return;
+    }
+
+    auto near = [](Pos* list, int n, int x, int y) {
+        int count = 0;
+        for (int i = 0; i < n; ++i) {
+            count += abs(list[i].x_ - x) <= 2 and abs(list[i].y_ - y) <= 2;
+        }
+        return count;
+    };
+
+    int best = 0;
+    RoomCoord site{};
+    const int width = c.self_.terrain().size();
+    for (int x = 0; x < width; ++x) {
+        for (int y = construction_zone_min_y; y < 15; ++y) {
+            const int h = near(hostile, hn, x, y);
+            if (h < 2) {
+                continue;
+            }
+            const int o = near(own, on, x, y);
+            if (o >= h) {
+                continue;
+            }
+
+            Room* clear = c.self_.get_room({(u8)x, (u8)y});
+            bool ok;
+            if (not clear) {
+                ok = site_ok(c, mt, x, y, false);
+            } else {
+                const auto p = clear->position();
+                const auto sz = clear->size();
+                if (not clearable(*clear) or sz.x not_eq 1 or
+                    p.y + sz.y - 1 not_eq y) {
+                    continue;
+                }
+                u8 saved[4];
+                for (int i = 0; i < sz.y and i < 4; ++i) {
+                    saved[i] = c.occupied_[x][p.y + i];
+                    c.occupied_[x][p.y + i] = 0;
+                }
+                const bool was = c.supported_[x][y];
+                auto below = c.self_.get_room({(u8)x, (u8)(y + 1)});
+                c.supported_[x][y] = y == 14 or below;
+                ok = sz.y <= 4 and site_ok(c, mt, x, y, false);
+                c.supported_[x][y] = was;
+                for (int i = 0; i < sz.y and i < 4; ++i) {
+                    c.occupied_[x][p.y + i] = saved[i];
+                }
+            }
+            if (not ok) {
+                continue;
+            }
+
+            // Boarders wander: finish the site we cleared, unless it's
+            // well out of their way by now.
+            const bool ours = x == s.cleared_.x and y == s.cleared_.y;
+            const int score = 4 * h - 3 * o - (clear ? 1 : 0) + (ours ? 5 : 0);
+            if (score > best) {
+                best = score;
+                if (clear) {
+                    s.counter_.kind_ = Intent::Kind::salvage;
+                    s.counter_.x_ = clear->position().x;
+                    s.counter_.y_ = clear->position().y;
+                    site = {(u8)x, (u8)y};
+                } else {
+                    s.counter_.kind_ = Intent::Kind::build;
+                    s.counter_.metaclass_ = metaclass_index("radiator");
+                    s.counter_.x_ = x;
+                    s.counter_.y_ = y;
+                }
+            }
+        }
+    }
+    if (s.counter_.kind_ == Intent::Kind::salvage) {
+        s.cleared_ = site;
+    }
+}
+
+
+
 bool planner_step(PlannerState& s,
                   Island& self,
                   Island& enemy,
@@ -880,7 +1228,7 @@ bool planner_step(PlannerState& s,
 
     auto c = context(*s.memory_, self, enemy, available);
 
-    if (not prepare(c, s.stage_)) {
+    if (not prepare(s, c, s.stage_)) {
         return false;
     }
 
@@ -938,7 +1286,8 @@ bool planner_step(PlannerState& s,
             auto& e = s.blueprint_[b];
             auto& mt = *load_metaclass(e.metaclass_);
             work -= site_work;
-            if (has_prerequisites(c, mt) and
+            if ((not s.power_needed_ or restores_power(c, mt)) and
+                has_prerequisites(c, mt) and
                 site_ok(c, mt, e.x_, e.y_, false)) {
                 spend(consider_build(
                     s, c, mt, e.metaclass_, e.x_, e.y_, not scored));
@@ -949,7 +1298,8 @@ bool planner_step(PlannerState& s,
             auto& mt = metatable[t];
             if (t not_eq type_checked) {
                 type_checked = t;
-                type_ok = worth_building(c, mt);
+                type_ok = worth_building(c, mt) and
+                          (not s.power_needed_ or restores_power(c, mt));
             }
             if (not type_ok) {
                 s.cursor_ = rebuilds_end + (t + 1) * 256;
@@ -982,6 +1332,7 @@ bool planner_step(PlannerState& s,
     if (s.cursor_ < salvages_end) {
         return false;
     }
+    counter_boarding(s, c);
     s.memory_.reset();
     return true;
 }
@@ -990,6 +1341,10 @@ bool planner_step(PlannerState& s,
 
 Intent planner_decide(const PlannerState& s, Coins available)
 {
+    if (s.counter_.kind_ not_eq Intent::Kind::none) {
+        return s.counter_;
+    }
+
     const auto& a = s.best_affordable_;
     const auto& b = s.best_fundable_;
     const auto& sv = s.best_salvage_;
@@ -1035,7 +1390,7 @@ bool planner_check_step(PlannerState& s,
             s.stage_ = occupancy_stage;
         }
         auto c = context(*s.memory_, self, enemy, available);
-        if (not prepare(c, s.stage_)) {
+        if (not prepare(s, c, s.stage_)) {
             return false;
         }
 

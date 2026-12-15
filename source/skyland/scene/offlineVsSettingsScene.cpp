@@ -144,8 +144,9 @@ static StringBuffer<32> sandbox_file(int slot)
 
 
 
-// Calls f(rooms, terrain, crew) with an island's rooms as (name x y ...) and
-// crew as (x y ...). crew is nil for a built-in layout.
+// Calls f(rooms, terrain, crew, faction) with an island's rooms as
+// (name x y ...) and crew as (x y ...). crew is nil for a built-in layout, and
+// faction is -1 unless the island was saved with one.
 template <typename F>
 static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
                          lisp::Value* layouts,
@@ -154,7 +155,7 @@ static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
     using Kind = OfflineVsSettingsScene::StartIsland::Kind;
 
     if (isle.kind_ == Kind::layout) {
-        f(lisp::get_list(layouts, isle.index_)->cons().cdr(), 4, L_NIL);
+        f(lisp::get_list(layouts, isle.index_)->cons().cdr(), 4, L_NIL, -1);
         return;
     }
 
@@ -172,10 +173,14 @@ static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
     if (isle.kind_ == Kind::last_match) {
         auto save = lisp::get_op0();
         auto terrain = lookup(save, "terrain");
+        auto faction = lookup(save, "faction");
         if (terrain->type() == lisp::Value::Type::integer) {
             f(lookup(save, "rooms"),
               terrain->integer().value_,
-              lookup(save, "crew"));
+              lookup(save, "crew"),
+              faction->type() == lisp::Value::Type::integer
+                  ? faction->integer().value_
+                  : -1);
         }
         lisp::pop_op();
         return;
@@ -196,7 +201,8 @@ static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
         crew->type() == lisp::Value::Type::cons) {
         f(rooms->cons().car(),
           terrain->cons().car()->integer().value_,
-          crew->cons().car());
+          crew->cons().car(),
+          -1);
     }
     lisp::pop_op();
     lisp::pop_op();
@@ -204,11 +210,31 @@ static void visit_island(const OfflineVsSettingsScene::StartIsland& isle,
 
 
 
-// What the rooms cost, not counting one power core, which comes free.
+Coins room_cost_with_workshops(const RoomMeta& meta, int workshops);
+
+
+
+// What the rooms cost, not counting one power core, which comes free. Priced
+// as if built with the island's workshops already in place, the workshops
+// themselves each with the ones before it.
 static Coins rooms_cost(lisp::Value* rooms)
 {
+    auto is_workshop = [](const RoomMeta& mt) {
+        return str_eq(mt->name(), "workshop") or
+               str_eq(mt->name(), "manufactory");
+    };
+
+    int workshops = 0;
+    lisp::l_foreach(rooms, [&](lisp::Value* room) {
+        auto mt = load_metaclass(lisp::get_list(room, 0)->symbol().name());
+        if (mt and is_workshop(*mt)) {
+            ++workshops;
+        }
+    });
+
     Coins cost = 0;
     bool free_core = false;
+    int workshops_built = 0;
     lisp::l_foreach(rooms, [&](lisp::Value* room) {
         auto mt = load_metaclass(lisp::get_list(room, 0)->symbol().name());
         if (not mt) {
@@ -218,7 +244,11 @@ static Coins rooms_cost(lisp::Value* rooms)
             free_core = true;
             return;
         }
-        cost += (*mt)->cost();
+        if (is_workshop(*mt)) {
+            cost += room_cost_with_workshops(*mt, workshops_built++);
+        } else {
+            cost += room_cost_with_workshops(*mt, workshops);
+        }
     });
     return cost;
 }
@@ -234,10 +264,13 @@ void OfflineVsSettingsScene::find_start_islands()
     auto add = [&](Kind kind, int index) {
         StartIsland isle{kind, (u8)index, 0};
         bool found = false;
-        visit_island(isle, layouts_, [&](lisp::Value* rooms, int, lisp::Value*) {
-            isle.cost_ = rooms_cost(rooms);
-            found = true;
-        });
+        visit_island(isle,
+                     layouts_,
+                     [&](lisp::Value* rooms, int, lisp::Value*, int faction) {
+                         isle.cost_ = rooms_cost(rooms);
+                         isle.faction_ = faction;
+                         found = true;
+                     });
         if (found) {
             islands_.push_back(isle);
         }
@@ -257,6 +290,23 @@ void OfflineVsSettingsScene::find_start_islands()
             add(Kind::sandbox, i);
         }
     }
+}
+
+
+
+// An island saved with a faction may hold blocks only that faction can build.
+bool OfflineVsSettingsScene::lock_saved_faction()
+{
+    const auto faction = islands_[params_[Param::layout]].faction_;
+    if (faction < 0) {
+        return false;
+    }
+    for (int i = 0; i < param_info_[Param::faction].option_count_; ++i) {
+        if (param_info_[Param::faction].values_[i] == faction) {
+            params_[Param::faction] = i;
+        }
+    }
+    return true;
 }
 
 
@@ -327,6 +377,7 @@ void OfflineVsSettingsScene::enter(Scene& prev)
         params_[Param::layout] = 0;
     }
     params_[Param::size] = std::max(params_[Param::size], min_size());
+    lock_saved_faction();
 
     PLATFORM.screen().set_view({});
     preview_weather();
@@ -410,9 +461,21 @@ void OfflineVsSettingsScene::show_parameter(u8 line)
     for (u32 i = text.length(); i < 28 - utf8::len(shown.c_str()) - 2; ++i) {
         text.push_back(i % 2 == 0 ? '.' : ' ');
     }
-    text += shown;
+
+    // Tint a saved island along with the settings it fixes, so it's clear why
+    // they won't change.
+    const bool locked = (line == Param::layout or line == Param::faction or
+                         line == Param::size) and
+                        islands_[params_[Param::layout]].faction_ >= 0;
 
     lines_[line].assign(text.c_str());
+    if (locked) {
+        static const auto tint = Text::OptColors{
+            {custom_color(0xf2c14e), ColorConstant::rich_black}};
+        lines_[line].append(shown.c_str(), tint);
+    } else {
+        lines_[line].append(shown.c_str());
+    }
 }
 
 
@@ -451,7 +514,8 @@ ScenePtr OfflineVsSettingsScene::update(Time delta)
     auto& index = params_[cursor_];
 
     const bool right = p.button_down(Button::right);
-    if (right or p.button_down(Button::left)) {
+    if ((right or p.button_down(Button::left)) and
+        not(cursor_ == Param::faction and lock_saved_faction())) {
         index = (index + (right ? 1 : options - 1)) % options;
         if (cursor_ == Param::faction and
             value(Param::faction) == (int)Faction::sylph and
@@ -469,9 +533,13 @@ ScenePtr OfflineVsSettingsScene::update(Time delta)
             PLATFORM.screen().schedule_fade(
                 0.6f, {ColorConstant::rich_black, false, false});
         }
-        if (cursor_ == Param::layout and params_[Param::size] < min_size()) {
-            params_[Param::size] = min_size();
+        if (cursor_ == Param::layout) {
+            params_[Param::size] = std::max(params_[Param::size], min_size());
             show_parameter(Param::size);
+        }
+        if (cursor_ == Param::layout) {
+            lock_saved_faction();
+            show_parameter(Param::faction);
         }
     } else if (p.button_down(Button::down) and cursor_ < Param::count - 1) {
         ++cursor_;
@@ -565,7 +633,9 @@ ScenePtr OfflineVsSettingsScene::begin_match()
     };
 
     visit_island(
-        isle, layouts_, [&](lisp::Value* rooms, int terrain, lisp::Value* crew) {
+        isle,
+        layouts_,
+        [&](lisp::Value* rooms, int terrain, lisp::Value* crew, int) {
             APP.player_island().init_terrain(std::clamp(terrain, 4, 16));
 
             Optional<RoomCoord> core;

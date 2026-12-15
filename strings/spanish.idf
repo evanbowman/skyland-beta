@@ -302,7 +302,7 @@ Un dron especializado en atacar otros drones. Los drones de combate son la únic
 Repara bloques en un radio de 3x3 alrededor del dron de reparación, a un ritmo de 6 PV por segundo. También apaga incendios.
 ¡Selecciona un dron de reconstrucción para elegir un conjunto de bloques que reconstruir automáticamente! ¡El dron gastará recursos y reconstruirá los bloques seleccionados!
 ¡Como un cañón antiaéreo, pero en forma de dron!
-Emite pulsos de antimateria que explotan al colisionar con campos de fuerza, dañando todo en un alcance de 2. Para casco energizado, explosión menor y alcance de 1.
+Emite pulsos de antimateria que explotan al colisionar con campos de fuerza, dañando todo en un alcance de 2. El casco energizado absorbe la explosión.
 ¡Grúa de dragado, recupera chatarra del mundo inundado! Solo en modo aventura. Usable una vez por nivel, con cielo despejado.
 ¡Toda isla voladora necesita un núcleo de energía para mantenerse a flote! Suministra energía a las estructuras de tu castillo.
 ¡Energía del sol! Producción al 50% con cielo nublado.
@@ -331,7 +331,7 @@ Un campo de fuerza mejorado.
 Un núcleo de energía mejorado. Suministra mucha más energía, sigue funcionando con daños, pero es susceptible al daño iónico.
 Se usa para restringir el movimiento de grupos de abordaje enemigos. Tu tripulación puede pasar por las puertas, pero las unidades enemigas no. Ignífugo.
 ¡Transporta grupos de abordaje a un castillo enemigo! Selecciona un destino aleatorio, a menos que tengas un radar.
-Casco mejorado. Mucho más duradero, pero susceptible al daño iónico.
+Casco reactivo. Absorbe explosiones: un impacto en él no se propaga, y el daño de impactos cercanos se detiene en él, protegiendo los bloques detrás. Débil al daño iónico.
 Inflige poco daño, pero en áreas grandes. Muy destructivo en grupo contra castillos con casco fino.
 Un taller mejorado. Reduce ligeramente el coste de construcción de todos los bloques.
 Aunque ineficaz contra la mayoría del armamento moderno, los aldeanos de Skyland siguen construyendo con piedra, porque queda bonito. Haz clic para cambiar el estilo.

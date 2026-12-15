@@ -44,6 +44,7 @@ public:
         Kind kind_;
         u8 index_;
         Coins cost_;
+        s8 faction_ = -1; // the faction it was built with, if known
     };
 
     // The starting layout options come from layouts.lisp instead.
@@ -58,6 +59,7 @@ public:
 
 private:
     void show_parameter(u8 line);
+    bool lock_saved_faction();
     ScenePtr begin_match();
     int value(u8 param) const;
     int option_count(u8 param);

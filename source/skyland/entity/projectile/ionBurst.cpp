@@ -11,6 +11,7 @@
 
 #include "ionBurst.hpp"
 
+#include "skyland/splash.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
@@ -184,6 +185,9 @@ void IonBurst::on_collision(Room& room, Vec2<u8> origin)
     if ((*room.metaclass())->properties() &
         RoomProperties::cancels_ion_damage) {
         sound_fizzle.play(1);
+    } else if (absorbs_splash(room)) {
+        // Reactive blocks overload under ion fire.
+        room.apply_damage(ion_burst_damage + ion_burst_damage / 3);
     } else {
         room.apply_damage(ion_burst_damage);
 

@@ -14,6 +14,7 @@
 
 #include "incineratorBolt.hpp"
 #include "number/fixnum.hpp"
+#include "skyland/splash.hpp"
 #include "skyland/entity/drones/drone.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
@@ -174,8 +175,14 @@ void IncineratorBolt::on_collision(Room& room, Vec2<u8> origin)
     room.apply_damage(incinerator_impact_damage);
     room.parent()->fire_create(coord);
 
+    const SplashReach reach(*room.parent(), coord, 3);
+    const bool splash = not absorbs_splash(room);
+
     auto damage = [&](int xo, int yo) {
         Vec2<u8> c{u8(coord.x + xo), u8(coord.y + yo)};
+        if (not splash or not reach.reaches(coord.x + xo, coord.y + yo)) {
+            return;
+        }
         if (auto r = room.parent()->get_room(c)) {
             r->burn_damage(incinerator_splash_damage);
             room.parent()->fire_create(c);

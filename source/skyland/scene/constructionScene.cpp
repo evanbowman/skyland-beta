@@ -149,11 +149,10 @@ bool ConstructionScene::camera_update_check_button()
 
 
 
-Coins get_room_cost(Island* island, const RoomMeta& meta)
+Coins room_cost_with_workshops(const RoomMeta& meta, int workshops)
 {
     Coins cost = meta->cost();
-    for (int i = 0; i < island->workshop_count() + island->manufactory_count();
-         ++i) {
+    for (int i = 0; i < workshops; ++i) {
         cost *= 0.9f;
     }
     if (cost < meta->cost() * salvage_factor) {
@@ -162,6 +161,14 @@ Coins get_room_cost(Island* island, const RoomMeta& meta)
         return meta->cost() * salvage_factor;
     }
     return cost;
+}
+
+
+
+Coins get_room_cost(Island* island, const RoomMeta& meta)
+{
+    return room_cost_with_workshops(
+        meta, island->workshop_count() + island->manufactory_count());
 }
 
 

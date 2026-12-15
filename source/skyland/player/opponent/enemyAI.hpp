@@ -240,9 +240,13 @@ private:
         Time cursor_anim_timer_;
         bool cursor_anim_frame_;
         bool repaint_next_;
+
+        Time power_sell_timer_;
+        bool search_for_power_;
     };
 
     void update_build(Time delta);
+    void resolve_power_shortfall(Time delta);
     void carry_out(const Intent& intent);
     BuildState& build_state();
     void release_build();
@@ -254,6 +258,8 @@ public:
     void on_level_start() override;
 
     bool build_cursor(Island*& island, RoomCoord& pos, u16& icon) override;
+
+    Optional<Coins> build_coins() override;
 
     // Overrides ai_build_budget for the next EnemyAI to start building.
     static void set_next_build_budget(Coins budget);
