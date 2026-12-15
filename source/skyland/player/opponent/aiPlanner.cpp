@@ -15,6 +15,7 @@
 #include "skyland/island.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/droneBay.hpp"
+#include "skyland/rooms/solarCell.hpp"
 #include "skyland/rooms/tnt.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/skyland.hpp"
@@ -102,6 +103,8 @@ struct Context
     Coins available_;
     u8 (&occupied_)[16][16];
     bool (&supported_)[16][16];
+    s16 tech_ = -1; // workshops and manufactories, counted when first needed
+    s16 manufactories_ = -1;
 };
 } // namespace
 
@@ -126,12 +129,22 @@ static bool can_power(Context& c, RoomMeta& mt)
 static bool has_prerequisites(Context& c, RoomMeta& mt)
 {
     const auto props = mt->properties();
-    if (props & RoomProperties::workshop_required and
-        c.self_.workshop_count() + c.self_.manufactory_count() == 0) {
+    if (props & (RoomProperties::workshop_required |
+                 RoomProperties::manufactory_required) and
+        c.manufactories_ < 0) {
+        c.manufactories_ = c.self_.manufactory_count();
+        c.tech_ = c.manufactories_ + c.self_.workshop_count();
+    }
+    if (props & RoomProperties::workshop_required and c.tech_ == 0) {
         return false;
     }
     if (props & RoomProperties::manufactory_required and
-        c.self_.manufactory_count() == 0) {
+        c.manufactories_ == 0) {
+        return false;
+    }
+    // Solar cells at night.
+    if (room_traits(mt) & room_trait_solar and
+        SolarCell::factor_power(10) == 0) {
         return false;
     }
     return not c.self_.rooms().full() and can_power(c, mt);
@@ -427,11 +440,8 @@ static void offer_build(PlannerState& s,
         std::max(get_room_cost(&c.self_, *load_metaclass(intent.metaclass_)),
                  Coins(1));
 
-    const auto& sv = s.best_salvage_;
-    const Coins with_salvage =
-        c.available_ +
-        (sv.intent_.kind_ == Intent::Kind::salvage ? sv.coins_ : 0);
-    if (cand.coins_ <= with_salvage and better(cand, s.best_fundable_)) {
+    if (cand.coins_ <= c.available_ + s.max_refund_ and
+        better(cand, s.best_fundable_)) {
         s.best_fundable_ = cand;
     }
     if (cand.coins_ <= c.available_ and better(cand, s.best_affordable_)) {
@@ -496,6 +506,29 @@ static void start_duel(PlannerState& s, Context& c, const Intent& intent)
 
 
 
+// Whether a room here would be in the way of a shot at one of our power rooms,
+// from the side or from above. If not, it can't change their time to kill us.
+static bool guards_power(const DefenseModel& m, int x, int y, Vec2<u8> sz)
+{
+    for (int t = 0; t < m.count_; ++t) {
+        if (not m.power_[t] or not m.alive_[t]) {
+            continue;
+        }
+        const int tx = m.x_[t];
+        const int ty = m.y_[t];
+        const bool rows = y < ty + m.h_[t] and ty < y + sz.y;
+        const bool cols = x < tx + m.w_[t] and tx < x + sz.x;
+        if (rows and (m.from_right_ ? x >= tx + m.w_[t] : x + sz.x <= tx)) {
+            return true;
+        }
+        if (cols and y + sz.y <= ty) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
 // Returns the work done, or -1 if this one needs a frame to itself.
 static int consider_build(PlannerState& s,
                           Context& c,
@@ -507,16 +540,52 @@ static int consider_build(PlannerState& s,
 {
     const RoomCoord pos{(u8)x, (u8)y};
 
+    const auto dps = rated_dps(mt);
+    const bool counts = mt->category() == Room::Category::power or
+                        guards_power(c.mine_, x, y, mt->constructed_size());
+
     if (not model_push(c.mine_, mt, pos)) {
-        return score_work;
+        return site_work;
     }
     const int k = c.mine_.count_ - 1;
-    const auto dps = rated_dps(mt);
 
     copy_arsenal(c.scratch_, c.my_arms_);
-    const bool shields = arsenal_update_paths(c.scratch_, c.mine_, k);
+    bool shields = arsenal_update_paths(c.scratch_, c.mine_, k);
+    if (shields) {
+        // Armour for weapons that already last the whole fight changes nothing.
+        const s64 end = s64(std::min(c.my_ttk_, c.their_ttk_)) * 100;
+        shields = false;
+        for (int i = 0; i < c.my_arms_.count_; ++i) {
+            auto& before = c.my_arms_.weapons_[i];
+            auto& after = c.scratch_.weapons_[i];
+            if ((before.row_cost_ not_eq after.row_cost_ or
+                 before.col_cost_ not_eq after.col_cost_ or
+                 before.row_ion_ not_eq after.row_ion_) and
+                before.survives_ < end) {
+                shields = true;
+                break;
+            }
+        }
+    }
     if (dps > 0) {
         arsenal_push(c.scratch_, c.mine_, k, dps, weapon_lane(mt));
+        auto& a = c.scratch_;
+        // Somewhere it'd be shot down before it ever fired. A player would
+        // notice it and do exactly that.
+        if (a.count_ and a.weapons_[a.count_ - 1].room_ == k and
+            time_to_reach(a.weapons_[a.count_ - 1], c.their_arms_) <
+                reload_ms(mt)) {
+            model_pop(c.mine_);
+            return score_work;
+        }
+    }
+
+    // A power room they can shoot out at once just wastes the coins.
+    static constexpr s32 min_power_life = 10000; // ms
+    if (mt->category() == Room::Category::power and
+        time_to_reach(c.mine_, k, c.their_arms_) < min_power_life) {
+        model_pop(c.mine_);
+        return score_work;
     }
 
     Intent intent;
@@ -534,6 +603,11 @@ static int consider_build(PlannerState& s,
         return duel_work;
     }
 
+    if (not counts) {
+        model_pop(c.mine_);
+        return site_work;
+    }
+
     const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
     model_pop(c.mine_);
     offer_build(s, c, intent, c.my_ttk_, their_ttk);
@@ -542,28 +616,42 @@ static int consider_build(PlannerState& s,
 
 
 
-static int consider_salvage(PlannerState& s, Context& c, int index, bool fresh)
+static Room* salvageable(Context& c, int index)
 {
     const RoomCoord pos{c.mine_.x_[index], c.mine_.y_[index]};
-    auto found = c.self_.get_room(pos);
-    if (not found or found->position() not_eq pos) {
-        return score_work;
+    auto room = c.self_.get_room(pos);
+    if (not room or room->position() not_eq pos) {
+        return nullptr;
     }
-    auto& room = *found;
-    auto& mt = *room.metaclass();
+    auto& mt = *room->metaclass();
 
     // Workshops don't show up in the estimate, but we need them to build
     // anything good.
     if (mt->category() == Room::Category::power or
-        str_eq(mt->name(), "workshop") or str_eq(mt->name(), "manufactory") or
+        room_traits(mt) & room_trait_tech or
         mt->properties() & RoomProperties::salvage_disallowed or
-        length(room.characters()) not_eq 0) {
-        return score_work;
+        length(room->characters()) not_eq 0) {
+        return nullptr;
     }
+    return room;
+}
+
+
+
+static int consider_salvage(PlannerState& s, Context& c, int index, bool fresh)
+{
+    auto found = salvageable(c, index);
+    if (not found) {
+        return site_work;
+    }
+    auto& room = *found;
+    const RoomCoord pos = room.position();
 
     const Coins refund = salvage_value(room);
-    if (refund <= 0) {
-        return score_work;
+    // Only worth selling if it covers what the best build is short by.
+    if (refund <= 0 or
+        refund < s.best_fundable_.coins_ - c.available_) {
+        return site_work;
     }
 
     c.mine_.alive_[index] = false;
@@ -594,6 +682,12 @@ static int consider_salvage(PlannerState& s, Context& c, int index, bool fresh)
         s.scoring_.index_ = index;
         s.scoring_.refund_ = refund;
         return duel_work;
+    }
+
+    if (not guards_power(c.mine_, pos.x, pos.y, room.size())) {
+        c.mine_.alive_[index] = true;
+        offer_salvage(s, c, intent, refund, c.my_ttk_, c.their_ttk_);
+        return site_work;
     }
 
     const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
@@ -635,6 +729,7 @@ void planner_begin(PlannerState& s)
     s.best_affordable_ = {};
     s.best_fundable_ = {};
     s.best_salvage_ = {};
+    s.max_refund_ = 0;
     s.scoring_ = {};
 }
 
@@ -772,10 +867,11 @@ bool planner_step(PlannerState& s,
 {
     auto [metatable, metatable_count] = room_metatable();
 
-    // Salvages, then rebuilds, then every room type at every site.
-    const u32 salvages_end = salvage_slots;
-    const u32 rebuilds_end = salvages_end + blueprint_slots;
+    // Rebuilds, then every room type at every site, then salvages if we
+    // need the coins.
+    const u32 rebuilds_end = blueprint_slots;
     const u32 builds_end = rebuilds_end + metatable_count * 256;
+    const u32 salvages_end = builds_end + salvage_slots;
 
     if (not s.memory_) {
         s.memory_.emplace(allocate_memory());
@@ -813,18 +909,28 @@ bool planner_step(PlannerState& s,
         }
     };
 
-    while (s.cursor_ < builds_end and work > 0) {
+    if (s.cursor_ == 0 and not s.scoring_.phase_) {
+        for (int r = 0; r < c.mine_.count_; ++r) {
+            if (auto room = salvageable(c, r)) {
+                s.max_refund_ = std::max(s.max_refund_, salvage_value(*room));
+            }
+        }
+    }
+
+    while (s.cursor_ < salvages_end and work > 0) {
         const u32 i = s.cursor_++;
 
-        if (i < salvages_end) {
-            const int r = i;
-            if (r >= c.mine_.count_) {
+        if (i >= builds_end) {
+            const int r = i - builds_end;
+            if (r >= c.mine_.count_ or
+                s.best_fundable_.intent_.kind_ == Intent::Kind::none or
+                s.best_fundable_.coins_ <= c.available_) {
                 s.cursor_ = salvages_end;
                 continue;
             }
             spend(consider_salvage(s, c, r, not scored));
         } else if (i < rebuilds_end) {
-            const int b = i - salvages_end;
+            const int b = i;
             if (b >= s.blueprint_count_) {
                 s.cursor_ = rebuilds_end;
                 continue;
@@ -851,6 +957,21 @@ bool planner_step(PlannerState& s,
             }
             const int x = (j % 256) / 16;
             const int y = j % 16;
+            // Skip sites that can't fit, without charging for them.
+            const auto sz = mt->constructed_size();
+            const auto type_start = rebuilds_end + t * 256;
+            if (x + sz.x > (int)c.self_.terrain().size()) {
+                s.cursor_ = type_start + 256;
+                continue;
+            }
+            if (y < construction_zone_min_y) {
+                s.cursor_ = type_start + x * 16 + construction_zone_min_y;
+                continue;
+            }
+            if (y + sz.y > 15) {
+                s.cursor_ = type_start + (x + 1) * 16;
+                continue;
+            }
             work -= site_work;
             if (site_ok(c, mt, x, y, true)) {
                 spend(consider_build(s, c, mt, t, x, y, not scored));
@@ -858,7 +979,7 @@ bool planner_step(PlannerState& s,
         }
     }
 
-    if (s.cursor_ < builds_end) {
+    if (s.cursor_ < salvages_end) {
         return false;
     }
     s.memory_.reset();

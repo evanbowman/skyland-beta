@@ -107,6 +107,7 @@ ScenePtr MultiplayerModeScene::update(Time delta)
     }
 
     if (p.button_down(Button::action_1) or p.button_down(Button::start)) {
+        exit_ = true;
         if (cursor_ == 0) {
             to_link_ = true;
             APP.game_mode() = App::GameMode::multiplayer;
@@ -116,6 +117,7 @@ ScenePtr MultiplayerModeScene::update(Time delta)
     }
 
     if (p.button_down(Button::action_2)) {
+        exit_ = true;
         return make_scene<TitleScreenScene>(5);
     }
 
@@ -127,6 +129,10 @@ ScenePtr MultiplayerModeScene::update(Time delta)
 void MultiplayerModeScene::display()
 {
     Scene::display();
+
+    if (exit_) {
+        return;
+    }
 
     Sprite spr;
     spr.set_size(Sprite::Size::w16_h32);

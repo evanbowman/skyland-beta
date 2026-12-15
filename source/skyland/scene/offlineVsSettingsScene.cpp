@@ -438,6 +438,7 @@ ScenePtr OfflineVsSettingsScene::update(Time delta)
     }
 
     if (p.button_down(Button::action_2)) {
+        exit_ = true;
         APP.swap_environment<weather::ClearSkies>();
         PLATFORM.screen().set_shader(passthrough_shader);
         if (not PLATFORM.speaker().is_music_playing("unaccompanied_wind.raw")) {
@@ -487,6 +488,10 @@ void OfflineVsSettingsScene::display()
 {
     Scene::display();
 
+    if (exit_) {
+        return;
+    }
+
     Sprite spr;
     spr.set_size(Sprite::Size::w16_h32);
     spr.set_priority(0);
@@ -500,6 +505,8 @@ void OfflineVsSettingsScene::display()
 
 ScenePtr OfflineVsSettingsScene::begin_match()
 {
+    exit_ = true;
+
     APP.game_mode() = App::GameMode::offline_vs;
 
     APP.invoke_script("/scripts/multi_init.lisp");

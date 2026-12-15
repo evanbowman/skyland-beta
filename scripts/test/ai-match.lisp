@@ -21,6 +21,7 @@
 ;;;                   with match-castle, the opponent's coins as a percent of
 ;;;                   the castle's, as offline VS's difficulty setting does.
 ;;;                   By default, what the castle's match used.
+;;;   match-weather   a weather id for (weather-set), e.g. 7 for night
 ;;;
 
 
@@ -49,6 +50,10 @@
   (engine-set "ai_attrition" attrition)
   (engine-set "ai_build_log" 1)
   (engine-set "battle_estimate_log" 1)
+
+  (let ((weather (setting 'match-weather nil)))
+    (if weather
+        (weather-set weather)))
 
   (foreach (lambda (chr) (chr-del (player) (car chr) (get chr 1)))
            (chrs (player)))

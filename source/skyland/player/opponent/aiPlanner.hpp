@@ -92,6 +92,7 @@ struct PlannerState
     Candidate best_affordable_;
     Candidate best_fundable_; // if we sold something first
     Candidate best_salvage_;
+    Coins max_refund_;
 
     struct Memory
     {

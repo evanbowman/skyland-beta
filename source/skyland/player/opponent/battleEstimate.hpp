@@ -81,10 +81,17 @@ struct DefenseModel
     bool power_[capacity];
     bool alive_[capacity];
     u8 ion_[capacity]; // 0, ion_sensitive, or ion_cancels
+    u8 roof_[capacity]; // missile resistance, see roof_kind
     u8 count_;
 
     bool from_right_;
 };
+
+
+static constexpr u8 room_trait_solar = 1;
+static constexpr u8 room_trait_tech = 2; // workshop or manufactory
+u8 room_traits(RoomMeta& mt);
+
 
 
 void model_island(Island& island, DefenseModel& out);
@@ -137,6 +144,14 @@ void arsenal_duel(Arsenal& a, Arsenal& b);
 
 
 Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m);
+
+
+s32 reload_ms(RoomMeta& mt);
+
+
+// How long the enemy would take to destroy w if everything they have fired at it.
+s32 time_to_reach(const Arsenal::Weapon& w, const Arsenal& enemy);
+s32 time_to_reach(const DefenseModel& own, int room, const Arsenal& enemy);
 
 
 

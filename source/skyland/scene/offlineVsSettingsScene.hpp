@@ -88,6 +88,7 @@ private:
     Buffer<Text, Param::count> lines_;
 
     u8 cursor_ = 0;
+    bool exit_ = false;
 
     // (name . rooms) from layouts.lisp
     lisp::Protected layouts_{L_NIL};

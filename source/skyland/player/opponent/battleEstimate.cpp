@@ -11,6 +11,7 @@
 
 #include "battleEstimate.hpp"
 #include "allocator.hpp"
+#include "ext_workram_data.hpp"
 #include "skyland/island.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
@@ -74,27 +75,107 @@ static WeaponStats weapon_tab[] = {
 
 
 
-static WeaponStats* weapon_stats(const char* room_name)
+static constexpr u8 roof_hull = 1;
+static constexpr u8 roof_stacked = 2;
+
+
+
+namespace
 {
-    for (auto& e : weapon_tab) {
-        if (str_eq(e.room_, room_name)) {
-            if (e.damage_var_ and not e.damage_) {
-                e.damage_ = SharedVariable::load(e.damage_var_);
-            }
-            if (e.reload_var_ and not e.reload_) {
-                e.reload_ = SharedVariable::load(e.reload_var_);
-            }
-            return &e;
+// What the estimate needs to know about a room type, looked up once so that
+// the hot paths never compare names.
+struct Traits
+{
+    s8 weapon_; // index into weapon_tab, or -1
+    u8 roof_;
+    u8 flags_;
+};
+} // namespace
+
+static constexpr u8 trait_ion_cannon = 4;
+static constexpr u8 trait_nemesis = 8;
+static constexpr u8 trait_known = 0x80;
+
+static EXT_WORKRAM_DATA Traits trait_tab[128];
+
+
+
+static Traits find_traits(RoomMeta& mt)
+{
+    const char* name = mt->name();
+    Traits t{-1, 0, trait_known};
+    for (int i = 0; i < (int)(sizeof weapon_tab / sizeof *weapon_tab); ++i) {
+        if (str_eq(weapon_tab[i].room_, name)) {
+            t.weapon_ = i;
+            break;
         }
     }
-    return nullptr;
+    // Missiles do 90% damage to hull and a quarter to stacked hull.
+    if (str_eq(name, "stacked-hull")) {
+        t.roof_ = roof_stacked;
+    } else if (str_eq(name, "hull")) {
+        t.roof_ = roof_hull;
+    }
+    if (str_eq(name, "ion-cannon")) {
+        t.flags_ |= trait_ion_cannon;
+    }
+    if (str_eq(name, "nemesis")) {
+        t.flags_ |= trait_nemesis;
+    }
+    if (str_eq(name, "solar-cell")) {
+        t.flags_ |= room_trait_solar;
+    }
+    if (str_eq(name, "workshop") or str_eq(name, "manufactory")) {
+        t.flags_ |= room_trait_tech;
+    }
+    return t;
 }
 
 
 
-static Health shot_damage(const char* room_name)
+static Traits traits(RoomMeta& mt)
 {
-    if (auto s = weapon_stats(room_name)) {
+    const auto i = &mt - room_metatable().first;
+    if (i < 0 or i >= (int)(sizeof trait_tab / sizeof *trait_tab)) {
+        return find_traits(mt);
+    }
+    auto& t = trait_tab[i];
+    if (not(t.flags_ & trait_known)) {
+        t = find_traits(mt);
+    }
+    return t;
+}
+
+
+
+u8 room_traits(RoomMeta& mt)
+{
+    return traits(mt).flags_ & (room_trait_solar | room_trait_tech);
+}
+
+
+
+static WeaponStats* weapon_stats(RoomMeta& mt)
+{
+    const auto w = traits(mt).weapon_;
+    if (w < 0) {
+        return nullptr;
+    }
+    auto& e = weapon_tab[w];
+    if (e.damage_var_ and not e.damage_) {
+        e.damage_ = SharedVariable::load(e.damage_var_);
+    }
+    if (e.reload_var_ and not e.reload_) {
+        e.reload_ = SharedVariable::load(e.reload_var_);
+    }
+    return &e;
+}
+
+
+
+static Health shot_damage(RoomMeta& mt)
+{
+    if (auto s = weapon_stats(mt)) {
         return s->damage_ ? s->damage_->get() : 0;
     }
 
@@ -109,7 +190,7 @@ static Health shot_damage(const char* room_name)
 
 static bool is_ion_cannon(RoomMeta& mt)
 {
-    return str_eq(mt->name(), "ion-cannon");
+    return traits(mt).flags_ & trait_ion_cannon;
 }
 
 
@@ -131,6 +212,13 @@ static constexpr u8 ion_cancels = 2;
 
 
 
+static u8 roof_kind(RoomMeta& mt)
+{
+    return traits(mt).roof_;
+}
+
+
+
 static u8 ion_kind(RoomMeta& mt)
 {
     const auto props = mt->properties();
@@ -145,17 +233,34 @@ static u8 ion_kind(RoomMeta& mt)
 
 
 
+s32 reload_ms(RoomMeta& mt)
+{
+    auto s = weapon_stats(mt);
+    if (s == nullptr or s->reload_ == nullptr) {
+        return 0;
+    }
+    return s->reload_->get();
+}
+
+
+
 s32 rated_dps(RoomMeta& mt)
 {
     if (mt->category() not_eq Room::Category::weapon) {
         return 0;
     }
-    auto s = weapon_stats(mt->name());
+    auto s = weapon_stats(mt);
     if (s == nullptr or s->damage_ == nullptr or s->reload_ == nullptr or
         s->reload_->get() <= 0) {
         return 0;
     }
-    return s64(s->damage_->get()) * 1000000 / s->reload_->get();
+    auto dmg = s64(s->damage_->get());
+    if (traits(mt).flags_ & trait_nemesis) {
+        // It hits harder as it takes damage: half its life at full strength,
+        // then a quarter each at double and quadruple.
+        dmg *= 2;
+    }
+    return dmg * 1000000 / s->reload_->get();
 }
 
 
@@ -178,7 +283,16 @@ static s32 room_dps(Room& room, Lane& lane)
     }
     lane = weapon_lane(*mt);
 
-    return s64(shot_damage((*mt)->name())) * 1000 * seconds(1) / reload;
+    auto dmg = s64(shot_damage(*mt));
+    if (traits(*mt).flags_ & trait_nemesis) {
+        if (room.health() < room.max_health() / 4) {
+            dmg *= 4;
+        } else if (room.health() < room.max_health() / 2) {
+            dmg *= 2;
+        }
+    }
+
+    return dmg * 1000 * seconds(1) / reload;
 }
 
 
@@ -213,6 +327,7 @@ void model_island(Island& island, DefenseModel& m)
         m.power_[i] = (*room->metaclass())->category() == Room::Category::power;
         m.alive_[i] = true;
         m.ion_[i] = ion_kind(*room->metaclass());
+        m.roof_[i] = roof_kind(*room->metaclass());
         model_fill(m, i, pos, sz.x, sz.y);
     }
 
@@ -236,6 +351,7 @@ bool model_push(DefenseModel& m, RoomMeta& mt, const RoomCoord& pos)
     m.power_[i] = mt->category() == Room::Category::power;
     m.alive_[i] = true;
     m.ion_[i] = ion_kind(mt);
+    m.roof_[i] = roof_kind(mt);
     model_fill(m, i, pos, sz.x, sz.y);
     return true;
 }
@@ -342,6 +458,22 @@ static void mark_ion_row(const DefenseModel& m,
 
 
 
+static int roof_hp(const DefenseModel& m, int r)
+{
+    switch (m.roof_[r]) {
+    case roof_stacked:
+        return m.hp_[r] * 4;
+    case roof_hull:
+        // hp * 10 / 9 for any hp >= 0, without a divide (thumb has none).
+        if (m.hp_[r] >= 0) {
+            return (u32(m.hp_[r]) * 36409) >> 15;
+        }
+        return m.hp_[r] * 10 / 9;
+    }
+    return m.hp_[r];
+}
+
+
 static int column_cost(const DefenseModel& m,
                        bool* alive,
                        int t,
@@ -359,13 +491,13 @@ static int column_cost(const DefenseModel& m,
         if (r == t) {
             break;
         }
-        cost += m.hp_[r];
+        cost += roof_hp(m, r);
         last = r;
         if (mark) {
             kill(m, alive, r, dirty);
         }
     }
-    return cost + m.hp_[t];
+    return cost + roof_hp(m, t);
 }
 
 
@@ -657,6 +789,32 @@ void arsenal_duel(Arsenal& a, Arsenal& b)
 
 
 
+s32 time_to_reach(const Arsenal::Weapon& w, const Arsenal& enemy)
+{
+    const s64 speed = dig_speed(total_firepower(enemy),
+                                w.row_cost_,
+                                w.row_ion_,
+                                w.ion_kills_,
+                                w.col_cost_) *
+                      100;
+    if (speed <= 0) {
+        return forever;
+    }
+    return std::min(ceil_div(weapon_dig_work(w), speed), s64(forever));
+}
+
+
+
+s32 time_to_reach(const DefenseModel& own, int room, const Arsenal& enemy)
+{
+    Arsenal::Weapon w{};
+    w.room_ = room;
+    measure_paths(w, own);
+    return time_to_reach(w, enemy);
+}
+
+
+
 Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
 {
     const Arsenal::Weapon* order[Arsenal::capacity];
@@ -770,12 +928,14 @@ Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
                 } else {
                     c = row_cost(m, alive, t, y, false, &ion, &kills);
                 }
+                // Without ion fire every row digs at the same rate.
                 const bool sooner =
-                    fp.horizontal_ > 0 or fp.ion_ > 0
-                        ? s64(c) * row_dps(fp, row_c, row_i, row_k) <
-                              s64(row_c) * row_dps(fp, c, ion, kills)
-                        : c < row_c;
-                if (row == -1 or sooner) {
+                    row == -1 or
+                    (fp.ion_ > 0
+                         ? s64(c) * row_dps(fp, row_c, row_i, row_k) <
+                               s64(row_c) * row_dps(fp, c, ion, kills)
+                         : c < row_c);
+                if (sooner) {
                     row_c = c;
                     row_i = ion;
                     row_k = kills;

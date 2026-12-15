@@ -40,6 +40,7 @@ private:
     Time fade_in_timer_ = 0;
     u8 cursor_ = 0;
     bool to_link_ = false;
+    bool exit_ = false;
 };
 
 

@@ -243,7 +243,7 @@ static constexpr int castle_max_rooms = 250;
 static constexpr int castle_max_crew = 40;
 static_assert(3 + castle_max_rooms * 3 + castle_max_crew * 2 <=
               SCRATCH_BUFFER_SIZE);
-static constexpr int castle_files = 8;
+static constexpr int castle_files = 3;
 
 static Coins castle_peak;
 static Time castle_timer;
