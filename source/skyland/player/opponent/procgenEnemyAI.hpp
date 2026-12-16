@@ -49,7 +49,9 @@ private:
     void generate_forcefields();
     void generate_characters();
     void generate_decorations();
-    void generate_radiators();
+    bool boarding_threat();
+    void generate_radiators(bool doors);
+    void generate_bulkheads();
     void generate_walls_behind_weapons();
     void generate_missile_defenses();
     void generate_cargo();

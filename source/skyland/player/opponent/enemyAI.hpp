@@ -71,6 +71,7 @@ public:
 
 
     void on_room_damaged(Room&) override;
+    void on_splash_damage(Room&, RoomCoord origin, Health damage) override;
 
 
     static void assign_boarded_character(Character& character,
@@ -256,6 +257,10 @@ private:
         Recent recent_[8];
         u8 recent_next_;
         Time clock_;
+
+        // Splash damage to our power rooms, by the tile the blast started on.
+        u8 splash_heat_[16][16];
+        Time splash_decay_;
     };
 
     Time build_interval();

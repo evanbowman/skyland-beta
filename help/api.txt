@@ -321,7 +321,9 @@ o──────────────────────────�
  do next for island, fighting
  enemy, with coins to spend:
  '(build type x y),
- '(salvage x y), or nil.
+ '(upgrade type x y), which
+ turns the room at x, y into
+ type, '(salvage x y), or nil.
 
  Enable the building AI in
  battles with:

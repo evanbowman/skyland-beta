@@ -207,6 +207,12 @@ void ProcgenEnemyAI::generate_level()
 
     generate_power_sources();
 
+    // Against boarding parties, either radiators or doors around the cores.
+    const bool doors = boarding_threat() and rng::choice<2>(rng_source_);
+    if (doors) {
+        generate_bulkheads();
+    }
+
     if (levelgen_enemy_count_ > 2 or rng::choice<2>(rng_source_)) {
         generate_stairwells();
     }
@@ -214,7 +220,7 @@ void ProcgenEnemyAI::generate_level()
     generate_secondary_rooms();
     generate_cargo();
     generate_characters();
-    generate_radiators();
+    generate_radiators(doors);
 
     generate_hull();
 
@@ -1540,7 +1546,7 @@ void ProcgenEnemyAI::generate_stairwells()
 
 
 
-void ProcgenEnemyAI::generate_radiators()
+bool ProcgenEnemyAI::boarding_threat()
 {
     int player_character_count = 0;
     int player_transporter_count = 0;
@@ -1560,20 +1566,64 @@ void ProcgenEnemyAI::generate_radiators()
         character_count += length(room->characters());
     }
 
-    if ((player_replicator_count and player_transporter_count > 2) or
-        (player_transporter_count > 2 and
-         player_character_count > character_count + 3)) {
+    // If the player has a replicator and a transporter, or the player has a
+    // transporter and more characters than we do, then we may be dealing with a
+    // player who's offensively focused on boarding parties.
+    return (player_replicator_count and player_transporter_count > 2) or
+           (player_transporter_count > 2 and
+            player_character_count > character_count + 3);
+}
 
-        // If the player has a replicator and a transporter, or the player has a
-        // transporter and more characters than we do, then we may be dealing
-        // with a player who's offensively focused on boarding parties. Generate
-        // some radiator blocks to make things more difficult.
 
+
+void ProcgenEnemyAI::generate_radiators(bool doors)
+{
+    if (not boarding_threat()) {
+        return;
+    }
+    if (not doors) {
         const int count = rng::choice<4>(rng_source_);
         for (int i = 0; i < count; ++i) {
             place_room_adjacent("radiator");
         }
-        place_room_adjacent("infirmary");
+    }
+    place_room_adjacent("infirmary");
+}
+
+
+
+// Doors on both sides of each power room, before anything else connects to it,
+// so that boarders can't walk in.
+void ProcgenEnemyAI::generate_bulkheads()
+{
+    auto& door = require_metaclass("bulkhead-door");
+    const auto dsz = door->constructed_size();
+
+    Buffer<Room*, 8> power;
+    for (auto& room : APP.opponent_island()->rooms()) {
+        if ((*room->metaclass())->category() == Room::Category::power and
+            not power.full()) {
+            power.push_back(room.get());
+        }
+    }
+
+    for (auto room : power) {
+        const auto p = room->position();
+        const auto sz = room->size();
+        if (sz.y < dsz.y) {
+            continue;
+        }
+        const u8 y = p.y + sz.y - dsz.y;
+        const RoomCoord sides[] = {{u8(p.x - 1), y}, {u8(p.x + sz.x), y}};
+        for (auto& s : sides) {
+            // Column zero is the island's front face.
+            if (p.x == 0 and &s == &sides[0]) {
+                continue;
+            }
+            if (s.x > 0 and has_space(s, dsz)) {
+                door->create(APP.opponent_island(), s);
+            }
+        }
     }
 }
 

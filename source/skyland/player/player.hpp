@@ -65,6 +65,12 @@ public:
     }
 
 
+    // A blast that started at origin, somewhere else on the island, hit room.
+    virtual void on_splash_damage(Room& room, RoomCoord origin, Health damage)
+    {
+    }
+
+
     virtual void on_room_destroyed(Room& room)
     {
     }

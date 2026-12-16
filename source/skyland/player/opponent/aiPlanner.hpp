@@ -38,7 +38,8 @@ class Island;
 
 struct Intent
 {
-    enum class Kind : u8 { none, build, salvage };
+    // An upgrade turns the room at x, y into metaclass_.
+    enum class Kind : u8 { none, build, salvage, upgrade };
 
     Kind kind_ = Kind::none;
     u8 metaclass_ = 0;
@@ -51,6 +52,7 @@ struct Intent
 struct PlannerMine;
 struct PlannerTheirs;
 struct PlannerArms;
+struct PlannerSeeds;
 
 
 
@@ -77,6 +79,10 @@ struct PlannerState
     u32 cursor_;
     u8 stage_;
 
+    // Which room types are worth trying this search.
+    u32 type_known_[4];
+    u32 type_ok_[4];
+
     // Candidates that change either side's weapons get scored over three
     // frames.
     struct Scoring
@@ -84,14 +90,24 @@ struct PlannerState
         Intent intent_;
         u8 phase_;
         u8 index_;
-        Coins refund_;
+        Coins refund_; // or an upgrade's cost
         s32 my_ttk_;
+
+        // the room an upgrade replaces, as modelled
+        Health hp_;
+        u8 ion_;
+        u8 roof_;
     };
     Scoring scoring_;
 
     // How much more an arc gun is worth than its damage, against this enemy.
     // In 16ths.
     u8 arc_;
+
+    // Our working amplifiers.
+    u8 amp_x_[4];
+    u8 amp_y_[4];
+    u8 amp_count_;
 
     // Set by the AI while its power drain exceeds supply: only build power.
     bool power_needed_;
@@ -107,6 +123,11 @@ struct PlannerState
     Intent blocked_[4];
     u8 blocked_count_;
 
+    // Tiles that blasts keep going off on, damaging power rooms nearby.
+    u8 splash_x_[4];
+    u8 splash_y_[4];
+    u8 splash_count_;
+
     Candidate best_affordable_;
     Candidate best_fundable_; // if we sold something first
     Candidate best_salvage_;
@@ -117,6 +138,7 @@ struct PlannerState
         DynamicMemory<PlannerMine> mine_;
         DynamicMemory<PlannerTheirs> theirs_;
         DynamicMemory<PlannerArms> arms_;
+        DynamicMemory<PlannerSeeds> seeds_;
     };
     Optional<Memory> memory_;
 };

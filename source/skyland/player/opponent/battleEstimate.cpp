@@ -17,6 +17,16 @@
 #include "skyland/skyland.hpp"
 
 
+#ifdef __GBA__
+// Thumb has no 32x32->64 multiply, so each 64 bit multiply in thumb code is a
+// library call. The duel is full of them and runs a third faster as ARM code,
+// even from ROM. kill_time is mostly table walks and got slower as ARM.
+#define ARM_CODE __attribute__((target("arm")))
+#else
+#define ARM_CODE
+#endif
+
+
 
 namespace skyland
 {
@@ -395,6 +405,15 @@ bool model_push(DefenseModel& m, RoomMeta& mt, const RoomCoord& pos)
         return false;
     }
     const auto sz = mt->constructed_size();
+    // The model is built a few frames before the planner's occupancy grid, so
+    // a site can be free on the island but still filled here.
+    for (int x = pos.x; x < pos.x + sz.x and x < 16; ++x) {
+        for (int y = pos.y; y < pos.y + sz.y and y < 16; ++y) {
+            if (m.grid_[x][y]) {
+                return false;
+            }
+        }
+    }
     const int i = m.count_++;
     m.hp_[i] = mt->full_health();
     m.x_[i] = pos.x;
@@ -407,6 +426,15 @@ bool model_push(DefenseModel& m, RoomMeta& mt, const RoomCoord& pos)
     m.roof_[i] = roof_kind(mt);
     model_fill(m, i, pos, sz.x, sz.y);
     return true;
+}
+
+
+
+void model_retype(DefenseModel& m, int r, RoomMeta& mt)
+{
+    m.hp_[r] = mt->full_health();
+    m.ion_[r] = ion_kind(mt);
+    m.roof_[r] = roof_kind(mt);
 }
 
 
@@ -693,6 +721,60 @@ static s64 dig_work(s32 row_c, s32 col_c)
 }
 
 
+// (hi:lo) / v, for hi < v. Hacker's Delight's divlu.
+static u32 div_64_32(u32 hi, u32 lo, u32 v)
+{
+    static constexpr u32 b = 1 << 16;
+    const int s = __builtin_clz(v);
+    v <<= s;
+    const u32 vn1 = v >> 16;
+    const u32 vn0 = v & 0xffff;
+    const u32 un32 = (hi << s) | (s ? lo >> (32 - s) : 0);
+    const u32 un10 = lo << s;
+    const u32 un1 = un10 >> 16;
+    const u32 un0 = un10 & 0xffff;
+
+    u32 q1 = un32 / vn1;
+    u32 rhat = un32 - q1 * vn1;
+    while (q1 >= b or q1 * vn0 > b * rhat + un1) {
+        --q1;
+        rhat += vn1;
+        if (rhat >= b) {
+            break;
+        }
+    }
+
+    const u32 un21 = un32 * b + un1 - q1 * v;
+    u32 q0 = un21 / vn1;
+    rhat = un21 - q0 * vn1;
+    while (q0 >= b or q0 * vn0 > b * rhat + un0) {
+        --q0;
+        rhat += vn1;
+        if (rhat >= b) {
+            break;
+        }
+    }
+    return q1 * b + q0;
+}
+
+
+// libgcc's 64 bit divide takes around a thousand cycles on the GBA, but ours
+// nearly always fit in 32 bits, or at least divide by something that does.
+static s64 divide(s64 n, s64 d)
+{
+    if (n < 0 or d <= 0) {
+        return n / d;
+    }
+    if (u64(n) >> 32 == 0) {
+        return u64(d) >> 32 ? 0 : u32(n) / u32(d);
+    }
+    if (u64(d) >> 32 == 0 and u32(u64(n) >> 32) < u32(d)) {
+        return div_64_32(u64(n) >> 32, u32(n), u32(d));
+    }
+    return n / d;
+}
+
+
 // Horizontal plus ion fire against a row, converted to the equivalent plain
 // horizontal dps. Ion only helps until it runs out of things it can hit, unless
 // it can kill the target itself.
@@ -704,12 +786,12 @@ static s64 row_dps(const Firepower& fp, s32 row_c, s32 ion_c, bool ion_kills)
         return h;
     }
     if (ion_kills) {
-        return std::max(s64(row_c) * i / ion_c, h + i);
+        return std::max(divide(s64(row_c) * i, ion_c), h + i);
     }
     if (i * row_c <= s64(ion_c) * (h + i)) {
         return h + i;
     }
-    return h * row_c / (row_c - ion_c);
+    return divide(h * row_c, row_c - ion_c);
 }
 
 
@@ -723,7 +805,7 @@ dig_speed(const Firepower& fp, s32 row_c, s32 ion_c, bool ion_kills, s32 col_c)
 
 static s64 ceil_div(s64 n, s64 d)
 {
-    return (n + d - 1) / d;
+    return divide(n + d - 1, d);
 }
 
 
@@ -775,7 +857,7 @@ static void lose(Firepower& fp, const Arsenal::Weapon& w)
 
 
 
-static void survive_dwindling_fire(const Arsenal& mine,
+ARM_CODE static void survive_dwindling_fire(const Arsenal& mine,
                                    const Arsenal& enemy,
                                    s32* out)
 {
@@ -809,7 +891,7 @@ static void survive_dwindling_fire(const Arsenal& mine,
 
 
 
-void arsenal_duel(Arsenal& a, Arsenal& b)
+ARM_CODE void arsenal_duel(Arsenal& a, Arsenal& b)
 {
     // Two passes. The first one pretends nobody loses weapons.
     const auto fa = total_firepower(a);
@@ -868,7 +950,96 @@ s32 time_to_reach(const DefenseModel& own, int room, const Arsenal& enemy)
 
 
 
+static Optional<s32>
+kill_time(const Arsenal& a, const DefenseModel& m, KillSeed& seed);
+
+
+
 Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
+{
+    KillSeed seed;
+    seed.count_ = 0;
+    for (int t = 0; t < m.count_ and seed.count_ < KillSeed::targets; ++t) {
+        if (m.power_[t] and m.alive_[t]) {
+            auto& e = seed.targets_[seed.count_++];
+            e.room_ = t;
+            e.stale_rows_ = 0xff;
+            e.stale_cols_ = 0xff;
+        }
+    }
+    return kill_time(a, m, seed);
+}
+
+
+
+void kill_seed(const DefenseModel& m, KillSeed& out)
+{
+    bool alive[DefenseModel::capacity];
+    memcpy(alive, m.alive_, sizeof alive);
+    out.count_ = 0;
+    for (int t = 0; t < m.count_ and out.count_ < KillSeed::targets; ++t) {
+        if (not m.power_[t] or not m.alive_[t]) {
+            continue;
+        }
+        auto& e = out.targets_[out.count_++];
+        e.room_ = t;
+        e.stale_rows_ = 0xff;
+        e.stale_cols_ = 0xff;
+        for (int dy = 0; dy < KillSeed::lines and dy < m.h_[t] and
+                         m.y_[t] + dy < 16;
+             ++dy) {
+            s32 ion;
+            bool kills;
+            e.row_c_[dy] =
+                row_cost(m, alive, t, m.y_[t] + dy, false, &ion, &kills);
+            e.row_i_[dy] = ion;
+            e.row_k_[dy] = kills;
+            e.stale_rows_ &= ~(1 << dy);
+        }
+        for (int dx = 0; dx < KillSeed::lines and dx < m.w_[t] and
+                         m.x_[t] + dx < 16;
+             ++dx) {
+            e.col_c_[dx] = column_cost(m, alive, t, m.x_[t] + dx, false);
+            e.stale_cols_ &= ~(1 << dx);
+        }
+    }
+}
+
+
+
+Optional<s32> time_to_kill(const Arsenal& a,
+                           const DefenseModel& m,
+                           const KillSeed& seed,
+                           int changed)
+{
+    KillSeed s = seed;
+    if (changed >= 0) {
+        // Any path through the changed room's rows or columns.
+        const int cy = m.y_[changed];
+        const int ch = m.h_[changed];
+        const int cx = m.x_[changed];
+        const int cw = m.w_[changed];
+        for (int i = 0; i < s.count_; ++i) {
+            auto& e = s.targets_[i];
+            for (int d = 0; d < KillSeed::lines; ++d) {
+                const int y = m.y_[e.room_] + d;
+                if (y >= cy and y < cy + ch) {
+                    e.stale_rows_ |= 1 << d;
+                }
+                const int x = m.x_[e.room_] + d;
+                if (x >= cx and x < cx + cw) {
+                    e.stale_cols_ |= 1 << d;
+                }
+            }
+        }
+    }
+    return kill_time(a, m, s);
+}
+
+
+
+static Optional<s32>
+kill_time(const Arsenal& a, const DefenseModel& m, KillSeed& seed)
 {
     const Arsenal::Weapon* order[Arsenal::capacity];
     const int n = loss_order(a, order);
@@ -906,28 +1077,9 @@ Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
 
     // Rescanning paths was most of the cost on GBA, so cache them per row and
     // column and only redo the ones where something got destroyed.
-    static constexpr int cached_targets = 8;
-    static constexpr int cached_lines = 4;
-    struct Cached
-    {
-        u8 room_;
-        u8 stale_rows_;
-        u8 stale_cols_;
-        bool row_k_[cached_lines];
-        s32 row_c_[cached_lines];
-        s32 row_i_[cached_lines];
-        s32 col_c_[cached_lines];
-    };
-    Cached cache[cached_targets];
-    int cached = 0;
-    for (int t = 0; t < m.count_ and cached < cached_targets; ++t) {
-        if (m.power_[t] and alive[t]) {
-            cache[cached].room_ = t;
-            cache[cached].stale_rows_ = 0xff;
-            cache[cached].stale_cols_ = 0xff;
-            ++cached;
-        }
-    }
+    static constexpr int cached_lines = KillSeed::lines;
+    auto* cache = seed.targets_;
+    const int cached = seed.count_;
     auto slot_of = [&](int t) {
         for (int i = 0; i < cached; ++i) {
             if (cache[i].room_ == t) {
@@ -960,6 +1112,7 @@ Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
             s32 row_c = 0;
             s32 row_i = 0;
             bool row_k = false;
+            s64 row_d = 0;
             int row = -1;
             for (int y = m.y_[t]; y < m.y_[t] + m.h_[t] and y < 16; ++y) {
                 s32 ion;
@@ -982,13 +1135,16 @@ Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m)
                     c = row_cost(m, alive, t, y, false, &ion, &kills);
                 }
                 // Without ion fire every row digs at the same rate.
-                const bool sooner =
-                    row == -1 or
-                    (fp.ion_ > 0
-                         ? s64(c) * row_dps(fp, row_c, row_i, row_k) <
-                               s64(row_c) * row_dps(fp, c, ion, kills)
-                         : c < row_c);
+                s64 d = 0;
+                bool sooner;
+                if (fp.ion_ > 0) {
+                    d = row_dps(fp, c, ion, kills);
+                    sooner = row == -1 or s64(c) * row_d < s64(row_c) * d;
+                } else {
+                    sooner = row == -1 or c < row_c;
+                }
                 if (sooner) {
+                    row_d = d;
                     row_c = c;
                     row_i = ion;
                     row_k = kills;

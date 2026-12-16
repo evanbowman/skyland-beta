@@ -10,6 +10,7 @@
 
 
 #include "room.hpp"
+#include "splash.hpp"
 #include "globals.hpp"
 #include "island.hpp"
 #include "platform/platform.hpp"
@@ -967,6 +968,16 @@ void Room::apply_damage(Health damage, const DamageConfiguration& conf)
     }
     set_injured();
     parent_->owner().on_room_damaged(*this);
+
+    auto& blast = current_blast();
+    if (blast.island_ == parent_) {
+        const auto o = blast.origin_;
+        const auto p = position();
+        if (o.x < p.x or o.y < p.y or o.x >= p.x + size().x or
+            o.y >= p.y + size().y) {
+            parent_->owner().on_splash_damage(*this, o, damage);
+        }
+    }
 
     if ((int)accumulated_damage_ + damage < 256) {
         accumulated_damage_ += damage;

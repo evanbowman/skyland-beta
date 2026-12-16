@@ -83,6 +83,18 @@ struct PlannerArms
     Arsenal their_scratch_;
 };
 
+struct PlannerSeeds
+{
+    KillSeed mine_;   // for their attack on us
+    KillSeed theirs_; // for ours on them
+};
+
+// The GBA's scratch buffers are 2k.
+static_assert(sizeof(PlannerSeeds) <= 2048);
+static_assert(sizeof(PlannerMine) <= 2048);
+static_assert(sizeof(PlannerTheirs) <= 2048);
+static_assert(sizeof(PlannerArms) <= 2048);
+
 
 
 namespace
@@ -103,6 +115,8 @@ struct Context
     Coins available_;
     u8 (&occupied_)[16][16];
     bool (&supported_)[16][16];
+    KillSeed& my_seed_;
+    KillSeed& their_seed_;
     s16 tech_ = -1; // workshops and manufactories, counted when first needed
     s16 manufactories_ = -1;
 };
@@ -120,10 +134,12 @@ static s32 arc_dps(const PlannerState& s, RoomMeta& mt, s32 dps)
 
 
 
-// Rough relative costs, for the per-frame work budget.
+// Costs for the per-frame work budget, roughly in units of 30us on the GBA.
 static constexpr int site_work = 1;
-static constexpr int score_work = 32;
-static constexpr int duel_work = 96;
+static constexpr int score_work = 45;
+static constexpr int duel_work = 110;
+static constexpr int phase_work = 75;
+static constexpr int prepare_work = 60;
 
 
 
@@ -180,6 +196,42 @@ static bool restores_power(Context& c, RoomMeta& mt)
 
 
 
+static const RoomMeta* amplifier_meta()
+{
+    static const auto index = metaclass_index("amplifier");
+    return load_metaclass(index);
+}
+
+
+
+// An amplifier speeds up everything touching the 3x3 square around it.
+static bool amplifies(int ax, int ay, int x, int y, int w, int h)
+{
+    return x <= ax + 1 and x + w - 1 >= ax - 1 and y <= ay + 1 and
+           y + h - 1 >= ay - 1;
+}
+
+
+
+static bool amplified(const PlannerState& s, int x, int y, int w, int h)
+{
+    for (int i = 0; i < s.amp_count_; ++i) {
+        if (amplifies(s.amp_x_[i], s.amp_y_[i], x, y, w, h)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+
+static s32 amplify(s32 dps)
+{
+    return dps * 8 / 5;
+}
+
+
+
 static bool worth_building(Context& c, RoomMeta& mt)
 {
     const auto props = mt->properties();
@@ -202,7 +254,9 @@ static bool worth_building(Context& c, RoomMeta& mt)
         break;
 
     default:
-        return false;
+        if (&mt not_eq amplifier_meta()) {
+            return false;
+        }
     }
 
     if (props & RoomProperties::cancels_ion_damage) {
@@ -382,6 +436,11 @@ static bool site_ok(Context& c, RoomMeta& mt, int x, int y, bool check_fire)
         return false;
     }
 
+    // Rules out most sites, so check it first.
+    if (not c.supported_[x][y + sz.y - 1]) {
+        return false;
+    }
+
     const bool forcefield = is_forcefield(&mt);
     const bool ion_sensitive =
         mt->properties() & RoomProperties::accepts_ion_damage;
@@ -405,10 +464,6 @@ static bool site_ok(Context& c, RoomMeta& mt, int x, int y, bool check_fire)
         if (p.x >= x and p.x < x + sz.x and p.y >= y and p.y < y + sz.y) {
             return false;
         }
-    }
-
-    if (not c.supported_[x][y + sz.y - 1]) {
-        return false;
     }
 
     if (mt->category() == Room::Category::weapon) {
@@ -486,13 +541,33 @@ static bool better(const PlannerState::Candidate& lhs,
 
 
 
+// The estimate can't see splash, but the AI has seen where it comes from:
+// reactive armour there keeps it from spreading.
+static s32 splash_bonus(const PlannerState& s, const Intent& intent)
+{
+    if (intent.kind_ not_eq Intent::Kind::upgrade or
+        not((*load_metaclass(intent.metaclass_))->properties() &
+            RoomProperties::reactive)) {
+        return 0;
+    }
+    for (int i = 0; i < s.splash_count_; ++i) {
+        if (s.splash_x_[i] == intent.x_ and s.splash_y_[i] == intent.y_) {
+            return min_gain * 4;
+        }
+    }
+    return 0;
+}
+
+
+
 static void offer_build(PlannerState& s,
                         Context& c,
                         const Intent& intent,
                         s32 my_ttk,
-                        s32 their_ttk)
+                        s32 their_ttk,
+                        Coins cost = -1)
 {
-    auto gain = relative_gain(c, their_ttk, my_ttk);
+    auto gain = relative_gain(c, their_ttk, my_ttk) + splash_bonus(s, intent);
     if (s.power_needed_) {
         gain = std::max(gain, min_gain);
     }
@@ -510,9 +585,10 @@ static void offer_build(PlannerState& s,
     PlannerState::Candidate cand;
     cand.intent_ = intent;
     cand.gain_ = gain;
-    cand.coins_ =
-        std::max(get_room_cost(&c.self_, *load_metaclass(intent.metaclass_)),
-                 Coins(1));
+    if (cost < 0) {
+        cost = get_room_cost(&c.self_, *load_metaclass(intent.metaclass_));
+    }
+    cand.coins_ = std::max(cost, Coins(1));
 
     if (cand.coins_ <= c.available_ + s.max_refund_ and
         better(cand, s.best_fundable_)) {
@@ -551,15 +627,24 @@ static bool continue_scoring(PlannerState& s, Context& c)
 {
     auto& sc = s.scoring_;
     if (sc.phase_ == 1) {
-        sc.my_ttk_ = capped(time_to_kill(c.scratch_, c.theirs_));
+        sc.my_ttk_ = capped(time_to_kill(c.scratch_, c.theirs_, c.their_seed_));
         sc.phase_ = 2;
         return false;
     }
 
-    const auto their_ttk = capped(time_to_kill(c.their_scratch_, c.mine_));
+    const int changed = sc.intent_.kind_ == Intent::Kind::build
+                            ? c.mine_.count_ - 1
+                            : sc.index_;
+    const auto their_ttk =
+        capped(time_to_kill(c.their_scratch_, c.mine_, c.my_seed_, changed));
     if (sc.intent_.kind_ == Intent::Kind::build) {
         model_pop(c.mine_);
         offer_build(s, c, sc.intent_, sc.my_ttk_, their_ttk);
+    } else if (sc.intent_.kind_ == Intent::Kind::upgrade) {
+        c.mine_.hp_[sc.index_] = sc.hp_;
+        c.mine_.ion_[sc.index_] = sc.ion_;
+        c.mine_.roof_[sc.index_] = sc.roof_;
+        offer_build(s, c, sc.intent_, sc.my_ttk_, their_ttk, sc.refund_);
     } else {
         c.mine_.alive_[sc.index_] = true;
         offer_salvage(s, c, sc.intent_, sc.refund_, sc.my_ttk_, their_ttk);
@@ -648,12 +733,17 @@ static int consider_build(PlannerState& s,
 {
     const RoomCoord pos{(u8)x, (u8)y};
 
-    if (mt->category() == Room::Category::power and
-        exposed(c, x, y, mt->constructed_size())) {
+    const auto sz = mt->constructed_size();
+    const bool amp = &mt == amplifier_meta();
+    if ((mt->category() == Room::Category::power or amp) and
+        exposed(c, x, y, sz)) {
         return site_work;
     }
 
-    const auto dps = arc_dps(s, mt, rated_dps(mt));
+    auto dps = arc_dps(s, mt, rated_dps(mt));
+    if (dps > 0 and amplified(s, x, y, sz.x, sz.y)) {
+        dps = amplify(dps);
+    }
     const bool counts = mt->category() == Room::Category::power or
                         guards_power(c.mine_, x, y, mt->constructed_size());
 
@@ -684,6 +774,24 @@ static int consider_build(PlannerState& s,
         arsenal_push(c.scratch_, c.mine_, k, dps, weapon_lane(mt));
     }
 
+    bool boosts = false;
+    if (amp) {
+        for (int i = 0; i < c.scratch_.count_; ++i) {
+            auto& w = c.scratch_.weapons_[i];
+            const auto& m = c.mine_;
+            const int r = w.room_;
+            if (amplifies(x, y, m.x_[r], m.y_[r], m.w_[r], m.h_[r]) and
+                not amplified(s, m.x_[r], m.y_[r], m.w_[r], m.h_[r])) {
+                w.dps_ = amplify(w.dps_);
+                boosts = true;
+            }
+        }
+        if (not boosts) {
+            model_pop(c.mine_);
+            return site_work;
+        }
+    }
+
     // A power room they can shoot out at once just wastes the coins.
     static constexpr s32 min_power_life = 10000; // ms
     if (mt->category() == Room::Category::power and
@@ -698,7 +806,7 @@ static int consider_build(PlannerState& s,
     intent.x_ = x;
     intent.y_ = y;
 
-    if (shields or dps > 0) {
+    if (shields or dps > 0 or boosts) {
         if (not fresh) {
             model_pop(c.mine_);
             return -1;
@@ -712,7 +820,8 @@ static int consider_build(PlannerState& s,
         return site_work;
     }
 
-    const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
+    const auto their_ttk =
+        capped(time_to_kill(c.their_arms_, c.mine_, c.my_seed_, k));
     model_pop(c.mine_);
     offer_build(s, c, intent, c.my_ttk_, their_ttk);
     return score_work;
@@ -740,7 +849,8 @@ static Room* salvageable(Context& c, int index)
     // Workshops don't show up in the estimate, but we need them to build
     // anything good.
     if (mt->category() == Room::Category::power or
-        &mt == radiator_meta() or room_traits(mt) & room_trait_tech or
+        &mt == radiator_meta() or &mt == amplifier_meta() or
+        room_traits(mt) & room_trait_tech or
         mt->properties() & RoomProperties::salvage_disallowed or
         length(room->characters()) not_eq 0) {
         return nullptr;
@@ -802,9 +912,123 @@ static int consider_salvage(PlannerState& s, Context& c, int index, bool fresh)
         return site_work;
     }
 
-    const auto their_ttk = capped(time_to_kill(c.their_arms_, c.mine_));
+    const auto their_ttk =
+        capped(time_to_kill(c.their_arms_, c.mine_, c.my_seed_, index));
     c.mine_.alive_[index] = true;
     offer_salvage(s, c, intent, refund, c.my_ttk_, their_ttk);
+    return score_work;
+}
+
+
+
+// What room r can become, if anything worth a look.
+static Optional<MetaclassIndex>
+upgrade_option(Context& c, int r, int option, Room*& room)
+{
+    const RoomCoord pos{c.mine_.x_[r], c.mine_.y_[r]};
+    room = c.self_.get_room(pos);
+    if (not room or room->position() not_eq pos or not c.mine_.alive_[r] or
+        (*room->metaclass())->category() not_eq Room::Category::wall) {
+        return nullopt();
+    }
+    auto list = room->upgrade_mt_list();
+    if (not list or option >= (int)list->size()) {
+        return nullopt();
+    }
+    return (*list)[option];
+}
+
+
+
+static int consider_upgrade(PlannerState& s,
+                            Context& c,
+                            int r,
+                            MetaclassIndex to,
+                            Room& room,
+                            bool fresh)
+{
+    auto& mt = *load_metaclass(to);
+    const auto sz = mt->constructed_size();
+    if (sz.x not_eq room.size().x or sz.y not_eq room.size().y or
+        not worth_building(c, mt) or not has_prerequisites(c, mt)) {
+        return site_work;
+    }
+
+    Intent intent;
+    intent.kind_ = Intent::Kind::upgrade;
+    intent.metaclass_ = to;
+    intent.x_ = room.position().x;
+    intent.y_ = room.position().y;
+
+    // Only reactive armour, where blasts keep reaching our power. Other
+    // upgrades didn't help in testing.
+    if (not splash_bonus(s, intent)) {
+        return site_work;
+    }
+    const auto added = mt->consumes_power() - room.power_usage();
+    if (added > 0 and
+        c.self_.power_supply() - c.self_.power_drain() < added) {
+        return site_work;
+    }
+    const Coins cost =
+        get_room_cost(&c.self_, mt) - get_room_cost(&c.self_, *room.metaclass());
+    if (cost <= 0 or cost > c.available_ + s.max_refund_) {
+        return site_work;
+    }
+
+    auto& m = c.mine_;
+    const auto hp = m.hp_[r];
+    const auto ion = m.ion_[r];
+    const auto roof = m.roof_[r];
+    auto restore = [&] {
+        m.hp_[r] = hp;
+        m.ion_[r] = ion;
+        m.roof_[r] = roof;
+    };
+    model_retype(m, r, mt);
+
+    copy_arsenal(c.scratch_, c.my_arms_);
+    bool shields = arsenal_update_paths(c.scratch_, m, r);
+    if (shields) {
+        const s64 end = s64(std::min(c.my_ttk_, c.their_ttk_)) * 100;
+        shields = false;
+        for (int i = 0; i < c.my_arms_.count_; ++i) {
+            auto& before = c.my_arms_.weapons_[i];
+            auto& after = c.scratch_.weapons_[i];
+            if ((before.row_cost_ not_eq after.row_cost_ or
+                 before.col_cost_ not_eq after.col_cost_ or
+                 before.row_ion_ not_eq after.row_ion_) and
+                before.survives_ < end) {
+                shields = true;
+                break;
+            }
+        }
+    }
+
+    if (shields) {
+        if (not fresh) {
+            restore();
+            return -1;
+        }
+        start_duel(s, c, intent);
+        s.scoring_.index_ = r;
+        s.scoring_.refund_ = cost;
+        s.scoring_.hp_ = hp;
+        s.scoring_.ion_ = ion;
+        s.scoring_.roof_ = roof;
+        return duel_work;
+    }
+
+    if (not guards_power(m, intent.x_, intent.y_, sz) and
+        not splash_bonus(s, intent)) {
+        restore();
+        return site_work;
+    }
+
+    const auto their_ttk =
+        capped(time_to_kill(c.their_arms_, m, c.my_seed_, r));
+    restore();
+    offer_build(s, c, intent, c.my_ttk_, their_ttk, cost);
     return score_work;
 }
 
@@ -838,6 +1062,7 @@ void planner_begin(PlannerState& s)
     s.memory_.reset();
     s.stage_ = 0;
     s.cursor_ = 0;
+    memset(s.type_known_, 0, sizeof s.type_known_);
     s.best_affordable_ = {};
     s.best_fundable_ = {};
     s.best_salvage_ = {};
@@ -865,7 +1090,8 @@ static PlannerState::Memory allocate_memory()
 {
     return {allocate_fast<PlannerMine>("ai-plan-mine"),
             allocate_fast<PlannerTheirs>("ai-plan-theirs"),
-            allocate_fast<PlannerArms>("ai-plan-arms")};
+            allocate_fast<PlannerArms>("ai-plan-arms"),
+            allocate_fast<PlannerSeeds>("ai-plan-seeds")};
 }
 
 
@@ -886,7 +1112,9 @@ context(PlannerState::Memory& mem, Island& self, Island& enemy, Coins available)
             mem.mine_->their_ttk_,
             available,
             mem.mine_->occupied_,
-            mem.mine_->supported_};
+            mem.mine_->supported_,
+            mem.seeds_->mine_,
+            mem.seeds_->theirs_};
 }
 
 
@@ -976,6 +1204,21 @@ static void scan_arc_targets(PlannerState& s, Context& c)
 
 
 
+static void scan_amplifiers(PlannerState& s, Context& c)
+{
+    s.amp_count_ = 0;
+    for (auto& room : c.self_.rooms()) {
+        if (room->metaclass() == amplifier_meta() and
+            not room->is_powered_down() and s.amp_count_ < 4) {
+            s.amp_x_[s.amp_count_] = room->position().x;
+            s.amp_y_[s.amp_count_] = room->position().y;
+            ++s.amp_count_;
+        }
+    }
+}
+
+
+
 static void scale_arc_guns(PlannerState& s, Context& c)
 {
     int i = 0;
@@ -997,7 +1240,7 @@ static void scale_arc_guns(PlannerState& s, Context& c)
 
 static bool prepare(PlannerState& s, Context& c, u8& stage)
 {
-    switch (stage++) {
+    switch (stage) {
     case 0:
         model_island(c.self_, c.mine_);
         break;
@@ -1014,6 +1257,7 @@ static bool prepare(PlannerState& s, Context& c, u8& stage)
         arsenal(c.enemy_, c.theirs_, c.their_arms_);
         scan_arc_targets(s, c);
         scale_arc_guns(s, c);
+        scan_amplifiers(s, c);
         break;
 
     case 4:
@@ -1021,11 +1265,13 @@ static bool prepare(PlannerState& s, Context& c, u8& stage)
         break;
 
     case 5:
-        c.my_ttk_ = capped(time_to_kill(c.my_arms_, c.theirs_));
+        kill_seed(c.theirs_, c.their_seed_);
+        c.my_ttk_ = capped(time_to_kill(c.my_arms_, c.theirs_, c.their_seed_));
         break;
 
     case 6:
-        c.their_ttk_ = capped(time_to_kill(c.their_arms_, c.mine_));
+        kill_seed(c.mine_, c.my_seed_);
+        c.their_ttk_ = capped(time_to_kill(c.their_arms_, c.mine_, c.my_seed_));
         break;
 
     case occupancy_stage:
@@ -1068,6 +1314,7 @@ static bool prepare(PlannerState& s, Context& c, u8& stage)
         return true;
     }
 
+    ++stage;
     return false;
 }
 
@@ -1214,6 +1461,29 @@ static void counter_boarding(PlannerState& s, Context& c)
 
 
 
+static bool worth_trying(PlannerState& s, Context& c, RoomMeta& mt, int t)
+{
+    auto check = [&] {
+        return worth_building(c, mt) and
+               (not s.power_needed_ or restores_power(c, mt));
+    };
+    if (t >= 128) {
+        return check();
+    }
+    const u32 bit = 1u << (t % 32);
+    if (not(s.type_known_[t / 32] & bit)) {
+        s.type_known_[t / 32] |= bit;
+        if (check()) {
+            s.type_ok_[t / 32] |= bit;
+        } else {
+            s.type_ok_[t / 32] &= ~bit;
+        }
+    }
+    return s.type_ok_[t / 32] & bit;
+}
+
+
+
 bool planner_step(PlannerState& s,
                   Island& self,
                   Island& enemy,
@@ -1225,7 +1495,8 @@ bool planner_step(PlannerState& s,
     // Rebuilds, then every room type at every site, then salvages if we
     // need the coins.
     const u32 rebuilds_end = blueprint_slots;
-    const u32 builds_end = rebuilds_end + metatable_count * 256;
+    const u32 upgrades_end = rebuilds_end + DefenseModel::capacity * 4;
+    const u32 builds_end = upgrades_end + metatable_count * 256;
     const u32 salvages_end = builds_end + salvage_slots;
 
     if (not s.memory_) {
@@ -1235,21 +1506,14 @@ bool planner_step(PlannerState& s,
 
     auto c = context(*s.memory_, self, enemy, available);
 
-    if (not prepare(s, c, s.stage_)) {
-        return false;
+    while (not prepare(s, c, s.stage_)) {
+        work -= prepare_work;
+        if (work <= 0) {
+            return false;
+        }
     }
 
     bool scored = false;
-    if (s.scoring_.phase_) {
-        if (not continue_scoring(s, c)) {
-            return false;
-        }
-        scored = true;
-        work -= score_work;
-    }
-
-    int type_checked = -1;
-    bool type_ok = false;
 
     auto spend = [&](int w) {
         if (w < 0) {
@@ -1259,10 +1523,20 @@ bool planner_step(PlannerState& s,
         }
         work -= w;
         scored = true;
-        if (s.scoring_.phase_) {
-            work = 0;
-        }
     };
+
+NEXT:
+    if (s.scoring_.phase_) {
+        const bool finished = continue_scoring(s, c);
+        work -= phase_work;
+        scored = true;
+        if (not finished) {
+            if (work <= 0) {
+                return false;
+            }
+            goto NEXT;
+        }
+    }
 
     if (s.cursor_ == 0 and not s.scoring_.phase_) {
         for (int r = 0; r < c.mine_.count_; ++r) {
@@ -1272,7 +1546,13 @@ bool planner_step(PlannerState& s,
         }
     }
 
-    while (s.cursor_ < salvages_end and work > 0) {
+    auto fresh = [&] { return not scored or work >= duel_work; };
+
+    const int terrain = c.self_.terrain().size();
+    int sized = -1;
+    Vec2<u8> sz;
+
+    while (s.cursor_ < salvages_end and work > 0 and not s.scoring_.phase_) {
         const u32 i = s.cursor_++;
 
         if (i >= builds_end) {
@@ -1283,7 +1563,7 @@ bool planner_step(PlannerState& s,
                 s.cursor_ = salvages_end;
                 continue;
             }
-            spend(consider_salvage(s, c, r, not scored));
+            spend(consider_salvage(s, c, r, fresh()));
         } else if (i < rebuilds_end) {
             const int b = i;
             if (b >= s.blueprint_count_) {
@@ -1297,27 +1577,40 @@ bool planner_step(PlannerState& s,
                 has_prerequisites(c, mt) and
                 site_ok(c, mt, e.x_, e.y_, false)) {
                 spend(consider_build(
-                    s, c, mt, e.metaclass_, e.x_, e.y_, not scored));
+                    s, c, mt, e.metaclass_, e.x_, e.y_, fresh()));
             }
+        } else if (i < upgrades_end) {
+            const int r = (i - rebuilds_end) / 4;
+            if (r >= c.mine_.count_ or s.power_needed_ or
+                not s.splash_count_) {
+                s.cursor_ = upgrades_end;
+                continue;
+            }
+            Room* room;
+            auto to = upgrade_option(c, r, (i - rebuilds_end) % 4, room);
+            if (not to) {
+                s.cursor_ = rebuilds_end + (r + 1) * 4;
+                continue;
+            }
+            work -= site_work;
+            spend(consider_upgrade(s, c, r, *to, *room, fresh()));
         } else {
-            const int j = i - rebuilds_end;
+            const int j = i - upgrades_end;
             const int t = j / 256;
             auto& mt = metatable[t];
-            if (t not_eq type_checked) {
-                type_checked = t;
-                type_ok = worth_building(c, mt) and
-                          (not s.power_needed_ or restores_power(c, mt));
-            }
-            if (not type_ok) {
-                s.cursor_ = rebuilds_end + (t + 1) * 256;
+            if (not worth_trying(s, c, mt, t)) {
+                s.cursor_ = upgrades_end + (t + 1) * 256;
                 continue;
             }
             const int x = (j % 256) / 16;
             const int y = j % 16;
             // Skip sites that can't fit, without charging for them.
-            const auto sz = mt->constructed_size();
-            const auto type_start = rebuilds_end + t * 256;
-            if (x + sz.x > (int)c.self_.terrain().size()) {
+            if (t not_eq sized) {
+                sized = t;
+                sz = mt->constructed_size();
+            }
+            const auto type_start = upgrades_end + t * 256;
+            if (x + sz.x > terrain) {
                 s.cursor_ = type_start + 256;
                 continue;
             }
@@ -1330,12 +1623,18 @@ bool planner_step(PlannerState& s,
                 continue;
             }
             work -= site_work;
-            if (site_ok(c, mt, x, y, true)) {
-                spend(consider_build(s, c, mt, t, x, y, not scored));
+            if (c.supported_[x][y + sz.y - 1] and site_ok(c, mt, x, y, true)) {
+                spend(consider_build(s, c, mt, t, x, y, fresh()));
             }
         }
     }
 
+    if (s.scoring_.phase_) {
+        if (work <= 0) {
+            return false;
+        }
+        goto NEXT;
+    }
     if (s.cursor_ < salvages_end) {
         return false;
     }
@@ -1384,6 +1683,33 @@ Intent planner_decide(const PlannerState& s, Coins available)
 
 
 
+// Too much if the upgrade no longer applies.
+static Coins upgrade_cost(const Intent& intent, Island& self)
+{
+    static constexpr Coins too_much = 1000000;
+    auto room = self.get_room({intent.x_, intent.y_});
+    if (not room or room->position().x not_eq intent.x_ or
+        room->position().y not_eq intent.y_) {
+        return too_much;
+    }
+    auto list = room->upgrade_mt_list();
+    bool listed = false;
+    for (int i = 0; list and i < (int)list->size(); ++i) {
+        listed |= (*list)[i] == intent.metaclass_;
+    }
+    if (not listed) {
+        return too_much;
+    }
+    auto& to = *load_metaclass(intent.metaclass_);
+    const auto added = to->consumes_power() - room->power_usage();
+    if (added > 0 and self.power_supply() - self.power_drain() < added) {
+        return too_much;
+    }
+    return get_room_cost(&self, to) - get_room_cost(&self, *room->metaclass());
+}
+
+
+
 bool planner_check_step(PlannerState& s,
                         const Intent& intent,
                         Island& self,
@@ -1419,6 +1745,10 @@ bool planner_check_step(PlannerState& s,
         valid = room and length(room->characters()) == 0;
         return true;
     }
+
+    case Intent::Kind::upgrade:
+        valid = upgrade_cost(intent, self) <= available;
+        return true;
     }
 
     valid = false;
@@ -1508,6 +1838,23 @@ Coins planner_execute(const Intent& intent, Island& self, bool defer_repaint)
         PLATFORM.speaker().play_sound("coin", 2);
 
         return refund;
+    }
+
+    case Intent::Kind::upgrade: {
+        const auto cost = upgrade_cost(intent, self);
+        auto room = self.get_room(pos);
+        if (not room or cost >= 1000000) {
+            return 0;
+        }
+        room->__unsafe__transmute(intent.metaclass_);
+        self.rooms().reindex(true);
+        self.recalculate_power_usage();
+        if (auto r = self.get_room(pos)) {
+            r->init_ai_awareness();
+            make_construction_effect(r->visual_center());
+        }
+        PLATFORM.speaker().play_sound("build0", 4);
+        return -cost;
     }
     }
 

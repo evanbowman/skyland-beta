@@ -1839,6 +1839,12 @@ BINDING_TABLE({
           case Intent::Kind::salvage:
               result.push_back(lisp::make_symbol("salvage"));
               break;
+
+          case Intent::Kind::upgrade:
+              result.push_back(lisp::make_symbol("upgrade"));
+              result.push_back(lisp::make_symbol(
+                  (*load_metaclass(intent.metaclass_))->name()));
+              break;
           }
           result.push_back(L_INT(intent.x_));
           result.push_back(L_INT(intent.y_));

@@ -61,6 +61,12 @@
 // I guess.
 
 
+void print_char(utf8::Codepoint c,
+                const OverlayCoord& coord,
+                const Optional<FontColors>& colors = {});
+
+
+
 namespace skyland
 {
 
@@ -2271,7 +2277,7 @@ void EnemyAI::set_target(RoomsView rooms,
         Optional<SplashReach> reach;
         if (any_reactive) {
             const RoomCoord at{u8(room_info.x_), u8(room_info.y_)};
-            reach.emplace(*target_island, at, 2);
+            reach.emplace(*target_island, at, 2, Vec2<u8>{1, 1}, false);
         }
         const bool splash = not absorbs_splash(*room_info.room_);
 
@@ -2653,6 +2659,19 @@ void EnemyAI::on_room_damaged(Room& room)
 
 
 
+void EnemyAI::on_splash_damage(Room& room, RoomCoord origin, Health damage)
+{
+    // Losing a power room can cost more power than reactive armour takes.
+    if (not build_ or room.parent() not_eq ai_island_ or origin.x > 15 or
+        origin.y > 15 or room.power_usage() >= 0) {
+        return;
+    }
+    auto& heat = build_state().splash_heat_[origin.x][origin.y];
+    heat = std::min(int(heat) + damage, 255);
+}
+
+
+
 // 0 off, 1 both sides, 2 opponent only, 3 player only (sandbox spectate).
 static SharedVariable ai_build("ai_build", 0);
 static SharedVariable ai_build_log("ai_build_log", 0);
@@ -2710,7 +2729,7 @@ bool ai_build_enabled(bool on_player_island)
 // percent of the island's starting value
 static SharedVariable ai_build_budget("ai_build_budget", 50);
 static SharedVariable ai_build_interval_ms("ai_build_interval_ms", 3000);
-static SharedVariable ai_build_work_per_frame("ai_build_work_per_frame", 32);
+static SharedVariable ai_build_work_per_frame("ai_build_work_per_frame", 64);
 
 
 
@@ -2739,14 +2758,38 @@ void EnemyAI::release_build()
 
 
 
+// Debugging aid: a glyph in the top right corner while the opponent is
+// searching (*) or walking its cursor to what it chose (>).
+static void show_activity(bool searching, bool pending)
+{
+    static char shown = ' ';
+    const char c = searching ? '*' : pending ? '>' : ' ';
+    if (c == shown) {
+        return;
+    }
+    shown = c;
+    const u8 x = PLATFORM.screen().size().x / 8 - 1;
+    if (c == ' ') {
+        PLATFORM.set_tile(Layer::overlay, x, 0, 0);
+    } else {
+        print_char(c, {x, 0});
+    }
+}
+
+
+
 void EnemyAI::update_build(Time delta)
 {
     const bool on_player_island = is_player_island(ai_island_);
     if (not ai_build_enabled(on_player_island) or
         PLATFORM.network_peer().is_connected() or
         ai_island_->is_destroyed() or target_island_->is_destroyed()) {
+        if (not on_player_island) {
+            show_activity(false, false);
+        }
         return;
     }
+
 
     if (not build_) {
         build_.emplace(make_scratch_buffer("ai-build"));
@@ -2777,10 +2820,24 @@ void EnemyAI::update_build(Time delta)
     }
 
     auto& st = build_state();
+    if (not on_player_island) {
+        show_activity(st.searching_,
+                      st.pending_.kind_ not_eq Intent::Kind::none);
+    }
 
     const Coins available = on_player_island ? APP.coins() : st.budget_;
 
     st.clock_ += delta;
+
+    st.splash_decay_ += delta;
+    if (st.splash_decay_ > seconds(10)) {
+        st.splash_decay_ = 0;
+        for (auto& col : st.splash_heat_) {
+            for (auto& h : col) {
+                h /= 2;
+            }
+        }
+    }
 
     // Losing a room is worth thinking about straight away.
     const int lost = ai_island_->owner().rooms_lost_;
@@ -2847,6 +2904,17 @@ void EnemyAI::update_build(Time delta)
         }
         st.timer_ = 0;
         st.searching_ = true;
+        st.planner_.splash_count_ = 0;
+        for (u8 x = 0; x < 16; ++x) {
+            for (u8 y = 0; y < 16; ++y) {
+                auto& p = st.planner_;
+                if (st.splash_heat_[x][y] >= 8 and p.splash_count_ < 4) {
+                    p.splash_x_[p.splash_count_] = x;
+                    p.splash_y_[p.splash_count_] = y;
+                    ++p.splash_count_;
+                }
+            }
+        }
         st.planner_.blocked_count_ = 0;
         for (auto& r : st.recent_) {
             if (r.when_ == 0 or st.clock_ - r.when_ > seconds(20)) {
@@ -2869,11 +2937,10 @@ void EnemyAI::update_build(Time delta)
         planner_begin(st.planner_);
     }
 
-    if (not planner_step(st.planner_,
-                         *ai_island_,
-                         *target_island_,
-                         available,
-                         ai_build_work_per_frame.get())) {
+    // Think faster when losing, at the cost of heavier frames.
+    const int work = ai_build_work_per_frame.get() << st.planner_.behind_;
+    if (not planner_step(
+            st.planner_, *ai_island_, *target_island_, available, work)) {
         return;
     }
     st.searching_ = false;
@@ -2922,8 +2989,9 @@ void EnemyAI::carry_out(const Intent& intent)
 
     if (ai_build_log.get()) {
         const bool build = intent.kind_ == Intent::Kind::build;
+        const bool upgrade = intent.kind_ == Intent::Kind::upgrade;
         const char* what = "";
-        if (build) {
+        if (build or upgrade) {
             what = (*load_metaclass(intent.metaclass_))->name();
         } else if (auto room = ai_island_->get_room({intent.x_, intent.y_})) {
             what = (*room->metaclass())->name();
@@ -2931,14 +2999,15 @@ void EnemyAI::carry_out(const Intent& intent)
         info(format("ai-build,%,%,%,%,%,%",
                     APP.level_timer().whole_seconds(),
                     on_player_island ? "player" : "opponent",
-                    build ? "build" : "salvage",
+                    build ? "build" : upgrade ? "upgrade" : "salvage",
                     what,
                     intent.x_,
                     intent.y_));
     }
 
     const auto coins = planner_execute(intent, *ai_island_, true);
-    st.repaint_next_ = intent.kind_ == Intent::Kind::build;
+    st.repaint_next_ = intent.kind_ == Intent::Kind::build or
+                       intent.kind_ == Intent::Kind::upgrade;
     if (intent.kind_ == Intent::Kind::salvage) {
         // Usually to make way for, or pay for, something: plan it now.
         st.timer_ = build_interval();

@@ -31,18 +31,40 @@ inline bool absorbs_splash(Room& room)
 
 
 
+// Where the blast that's going off right now started, so that rooms it
+// damages can say so.
+struct BlastSource
+{
+    Island* island_ = nullptr;
+    RoomCoord origin_;
+};
+
+inline BlastSource& current_blast()
+{
+    static BlastSource source;
+    return source;
+}
+
+
+
 // The tiles a blast reaches, out to a radius from the tiles it starts on.
 // Reactive blocks are reached, but the blast goes no further through them.
 class SplashReach
 {
 public:
+    // blast: false when only asking where a blast would reach.
     SplashReach(Island& isle,
                 RoomCoord origin,
                 int radius,
-                Vec2<u8> size = {1, 1})
+                Vec2<u8> size = {1, 1},
+                bool blast = true)
         : x0_(origin.x), y0_(origin.y), x1_(origin.x + size.x - 1),
-          y1_(origin.y + size.y - 1)
+          y1_(origin.y + size.y - 1), blast_(blast)
     {
+        if (blast_) {
+            current_blast() = {&isle, origin};
+        }
+
         for (int y = 0; y < 16; ++y) {
             reached_[y] = 0;
             passes_[y] = 0;
@@ -66,6 +88,17 @@ public:
                 const int oy = d - ox;
                 visit_ring(isle, ox, oy);
             }
+        }
+    }
+
+
+    SplashReach(const SplashReach&) = delete;
+
+
+    ~SplashReach()
+    {
+        if (blast_) {
+            current_blast() = {};
         }
     }
 
@@ -154,6 +187,7 @@ private:
     int y0_;
     int x1_;
     int y1_;
+    bool blast_;
     u16 reached_[16];
     u16 passes_[16];
 };

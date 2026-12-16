@@ -102,6 +102,9 @@ void model_island(Island& island, DefenseModel& out);
 bool model_push(DefenseModel& m, RoomMeta& mt, const RoomCoord& pos);
 void model_pop(DefenseModel& m);
 
+// Models room r as a fresh room of another type, the same size.
+void model_retype(DefenseModel& m, int r, RoomMeta& mt);
+
 
 struct Arsenal
 {
@@ -146,6 +149,40 @@ void arsenal_duel(Arsenal& a, Arsenal& b);
 
 
 Optional<s32> time_to_kill(const Arsenal& a, const DefenseModel& m);
+
+
+// time_to_kill's first round of path costs, worked out once for a model that
+// then only changes a room at a time.
+struct KillSeed
+{
+    static constexpr int targets = 8;
+    static constexpr int lines = 4;
+
+    struct Target
+    {
+        u8 room_;
+        u8 stale_rows_;
+        u8 stale_cols_;
+        bool row_k_[lines];
+        s32 row_c_[lines];
+        s32 row_i_[lines];
+        s32 col_c_[lines];
+    };
+
+    Target targets_[targets];
+    u8 count_;
+};
+
+
+void kill_seed(const DefenseModel& m, KillSeed& out);
+
+
+// For m as it was seeded, apart from room changed (added, removed or altered),
+// if any. The same result as without the seed.
+Optional<s32> time_to_kill(const Arsenal& a,
+                           const DefenseModel& m,
+                           const KillSeed& seed,
+                           int changed = -1);
 
 
 s32 reload_ms(RoomMeta& mt);
