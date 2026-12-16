@@ -243,7 +243,23 @@ private:
 
         Time power_sell_timer_;
         bool search_for_power_;
+
+        int rooms_lost_seen_;
+        u8 pace_;
+
+        // Our recent builds, to catch ones we keep losing.
+        struct Recent
+        {
+            Intent intent_;
+            Time when_;
+        };
+        Recent recent_[8];
+        u8 recent_next_;
+        Time clock_;
     };
+
+    Time build_interval();
+    int build_pace();
 
     void update_build(Time delta);
     void resolve_power_shortfall(Time delta);
@@ -263,6 +279,10 @@ public:
 
     // Overrides ai_build_budget for the next EnemyAI to start building.
     static void set_next_build_budget(Coins budget);
+
+    // 0 normal, 1 fast, 2 very fast: how quickly the next building EnemyAI
+    // moves its cursor.
+    static void set_next_build_pace(int pace);
 };
 
 

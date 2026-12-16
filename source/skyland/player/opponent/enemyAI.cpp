@@ -2679,6 +2679,17 @@ static Optional<Coins> next_build_budget;
 
 
 
+static int next_build_pace;
+
+
+
+void EnemyAI::set_next_build_pace(int pace)
+{
+    next_build_pace = pace;
+}
+
+
+
 void EnemyAI::set_next_build_budget(Coins budget)
 {
     next_build_budget = budget;
@@ -2751,6 +2762,9 @@ void EnemyAI::update_build(Time delta)
             st.budget_ = *next_build_budget;
             next_build_budget.reset();
         }
+        st.pace_ = next_build_pace;
+        next_build_pace = 0;
+        st.rooms_lost_seen_ = ai_island_->owner().rooms_lost_;
 
         st.cursor_ = {0, 13};
         for (auto& room : ai_island_->rooms()) {
@@ -2765,6 +2779,17 @@ void EnemyAI::update_build(Time delta)
     auto& st = build_state();
 
     const Coins available = on_player_island ? APP.coins() : st.budget_;
+
+    st.clock_ += delta;
+
+    // Losing a room is worth thinking about straight away.
+    const int lost = ai_island_->owner().rooms_lost_;
+    if (lost not_eq st.rooms_lost_seen_) {
+        st.rooms_lost_seen_ = lost;
+        if (not st.searching_) {
+            st.timer_ = build_interval();
+        }
+    }
 
     st.cursor_anim_timer_ += delta;
     if (st.cursor_anim_timer_ > milliseconds(200)) {
@@ -2782,7 +2807,8 @@ void EnemyAI::update_build(Time delta)
         const auto target = cursor_target(st.pending_);
         st.cursor_timer_ += delta;
         if (st.cursor_.x not_eq target.x or st.cursor_.y not_eq target.y) {
-            if (st.cursor_timer_ >= milliseconds(ai_cursor_step_ms.get())) {
+            if (st.cursor_timer_ >=
+                milliseconds(ai_cursor_step_ms.get()) >> build_pace()) {
                 st.cursor_timer_ = 0;
                 st.cursor_.x += (target.x > st.cursor_.x) -
                                 (target.x < st.cursor_.x);
@@ -2791,7 +2817,8 @@ void EnemyAI::update_build(Time delta)
             }
             return;
         }
-        if (st.cursor_timer_ < milliseconds(ai_cursor_pause_ms.get())) {
+        if (st.cursor_timer_ <
+            milliseconds(ai_cursor_pause_ms.get()) >> build_pace()) {
             return;
         }
         bool valid = false;
@@ -2815,11 +2842,29 @@ void EnemyAI::update_build(Time delta)
 
     if (not st.searching_) {
         st.timer_ += delta;
-        if (st.timer_ < milliseconds(ai_build_interval_ms.get())) {
+        if (st.timer_ < build_interval()) {
             return;
         }
         st.timer_ = 0;
         st.searching_ = true;
+        st.planner_.blocked_count_ = 0;
+        for (auto& r : st.recent_) {
+            if (r.when_ == 0 or st.clock_ - r.when_ > seconds(20)) {
+                continue;
+            }
+            int count = 0;
+            for (auto& other : st.recent_) {
+                count += other.when_ and
+                         st.clock_ - other.when_ <= seconds(20) and
+                         other.intent_.metaclass_ == r.intent_.metaclass_ and
+                         other.intent_.x_ == r.intent_.x_ and
+                         other.intent_.y_ == r.intent_.y_;
+            }
+            auto& p = st.planner_;
+            if (count >= 2 and p.blocked_count_ < 4) {
+                p.blocked_[p.blocked_count_++] = r.intent_;
+            }
+        }
         st.search_for_power_ = st.planner_.power_needed_;
         planner_begin(st.planner_);
     }
@@ -2843,9 +2888,36 @@ void EnemyAI::update_build(Time delta)
 
 
 
+Time EnemyAI::build_interval()
+{
+    auto& st = build_state();
+    if (st.planner_.behind_) {
+        return milliseconds(ai_build_interval_ms.get()) / 4;
+    }
+    return milliseconds(ai_build_interval_ms.get());
+}
+
+
+
+int EnemyAI::build_pace()
+{
+    auto& st = build_state();
+    int pace = st.pace_;
+    if (st.planner_.behind_) {
+        ++pace;
+    }
+    return std::min(pace, 2);
+}
+
+
+
 void EnemyAI::carry_out(const Intent& intent)
 {
     auto& st = build_state();
+    if (intent.kind_ == Intent::Kind::build) {
+        st.recent_[st.recent_next_] = {intent, st.clock_};
+        st.recent_next_ = (st.recent_next_ + 1) % 8;
+    }
     const bool on_player_island = is_player_island(ai_island_);
 
     if (ai_build_log.get()) {
@@ -2869,7 +2941,7 @@ void EnemyAI::carry_out(const Intent& intent)
     st.repaint_next_ = intent.kind_ == Intent::Kind::build;
     if (intent.kind_ == Intent::Kind::salvage) {
         // Usually to make way for, or pay for, something: plan it now.
-        st.timer_ = milliseconds(ai_build_interval_ms.get());
+        st.timer_ = build_interval();
     }
     if (on_player_island) {
         if (coins) {
@@ -2902,7 +2974,7 @@ void EnemyAI::resolve_power_shortfall(Time delta)
         if (not pending_power) {
             st.pending_ = {};
             st.searching_ = false;
-            st.timer_ = milliseconds(ai_build_interval_ms.get());
+            st.timer_ = build_interval();
         }
     }
 

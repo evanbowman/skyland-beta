@@ -100,6 +100,13 @@ struct PlannerState
     Intent counter_;
     RoomCoord cleared_; // where we last cleared for one
 
+    // From the last search, with some slack so it doesn't flicker.
+    bool behind_;
+
+    // Builds the AI keeps losing; the planner won't pick them.
+    Intent blocked_[4];
+    u8 blocked_count_;
+
     Candidate best_affordable_;
     Candidate best_fundable_; // if we sold something first
     Candidate best_salvage_;

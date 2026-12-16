@@ -207,6 +207,8 @@ void OfflineVsStartScene::finish()
     const Coins coins = OfflineVsSettingsScene::opponent_coins();
     EnemyAI::set_next_build_budget(
         std::max(coins - search_.value(), Coins(0)));
+    EnemyAI::set_next_build_pace(
+        std::max(OfflineVsSettingsScene::difficulty_level() - 1, 0));
 
     APP.opponent_island()->set_float_timer(std::numeric_limits<Time>::max() /
                                            2);

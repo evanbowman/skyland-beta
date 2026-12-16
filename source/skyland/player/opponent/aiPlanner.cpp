@@ -499,6 +499,13 @@ static void offer_build(PlannerState& s,
     if (gain < min_gain) {
         return;
     }
+    for (int i = 0; i < s.blocked_count_; ++i) {
+        auto& b = s.blocked_[i];
+        if (b.metaclass_ == intent.metaclass_ and b.x_ == intent.x_ and
+            b.y_ == intent.y_) {
+            return;
+        }
+    }
 
     PlannerState::Candidate cand;
     cand.intent_ = intent;
@@ -1333,6 +1340,11 @@ bool planner_step(PlannerState& s,
         return false;
     }
     counter_boarding(s, c);
+    if (s.behind_) {
+        s.behind_ = c.my_ttk_ > c.their_ttk_;
+    } else {
+        s.behind_ = s64(c.my_ttk_) * 4 > s64(c.their_ttk_) * 5;
+    }
     s.memory_.reset();
     return true;
 }

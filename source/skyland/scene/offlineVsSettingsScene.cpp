@@ -332,6 +332,13 @@ Coins OfflineVsSettingsScene::match_coins()
 
 
 
+int OfflineVsSettingsScene::difficulty_level()
+{
+    return params_[Param::difficulty];
+}
+
+
+
 Coins OfflineVsSettingsScene::opponent_coins()
 {
     return match_coins() *

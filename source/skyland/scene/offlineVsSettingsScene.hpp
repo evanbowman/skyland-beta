@@ -38,6 +38,9 @@ public:
 
     static Coins opponent_coins();
 
+    // 0 casual, 1 normal, 2 hard, 3 annihilation
+    static int difficulty_level();
+
     struct StartIsland
     {
         enum class Kind : u8 { layout, last_match, sandbox };
