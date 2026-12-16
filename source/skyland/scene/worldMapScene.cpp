@@ -1083,11 +1083,6 @@ ScenePtr WorldMapScene::update(Time delta)
                     cursor_ = i;
                 }
             }
-            // In case anything goes wrong: create an emergency backup!
-            APP.create_backup(App::BackupContext{
-                .next_world_location_ = (s8)cursor_,
-            });
-
             if (not nav_mode_ and not navigation_path_.empty()) {
                 cached_navigation_path_ = navigation_path_;
                 if (navigation_path_[0] == cursor_) {
@@ -1096,6 +1091,13 @@ ScenePtr WorldMapScene::update(Time delta)
                     navigation_path_.clear();
                 }
             }
+
+            // In case anything goes wrong: create an emergency backup!
+            // NOTE: must follow the nav path update, as the backup snapshots
+            // the nav path via save.lisp.
+            APP.create_backup(App::BackupContext{
+                .next_world_location_ = (s8)cursor_,
+            });
 
             prev_world_loc_ = APP.current_world_location();
             APP.set_current_world_location(cursor_);
