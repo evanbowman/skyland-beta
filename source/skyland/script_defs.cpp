@@ -1194,6 +1194,7 @@ BINDING_TABLE({
      {SIG0(nil),
       [](int argc) {
           APP.dialog_buffer().reset();
+          APP.dialog_receiver_promise().reset();
           return L_NIL;
       }}},
     {"dialog",

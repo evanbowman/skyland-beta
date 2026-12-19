@@ -47,6 +47,9 @@ void SelectChallengeScene::enter(Scene& prev)
     APP.player_island().projectiles().clear();
     APP.effects().clear();
 
+    // Challenges return here directly, never through the title screen.
+    APP.clear_pending_script_io();
+
     challenges_ = APP.invoke_script("/scripts/challenges/challenge.lisp");
 
     const auto challenge_count = lisp::length(*challenges_);

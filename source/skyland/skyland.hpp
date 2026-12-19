@@ -445,6 +445,11 @@ public:
     // Clears state that a game mode may leave behind, so that it can't leak
     // into the next mode. Called when returning to the title screen.
     void reset_mode_state();
+
+    // A script suspended in (await (dialog* ...)) or (await (sel-input* ...))
+    // lives on in these promises, and resumes whenever the next mode shows a
+    // dialog or requests input.
+    void clear_pending_script_io();
     bool has_backup();
     void restore_backup();
 
