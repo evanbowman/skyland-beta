@@ -961,11 +961,20 @@ void Room::apply_damage(Health damage, const DamageConfiguration& conf)
         diff -= diff - health_;
     }
 
+    const auto prev_health = health_;
+
     if (damage > health_) {
         health_ = 0;
     } else {
         health_ -= damage;
     }
+
+    if (health_ == 0 and prev_health > 0 and
+        not conf.bypass_remote_authority_ and
+        parent_ == APP.opponent_island() and network::versus_authority()) {
+        health_ = 1;
+    }
+
     set_injured();
     parent_->owner().on_room_damaged(*this);
 
@@ -1300,7 +1309,12 @@ void Room::plunder(Health damage)
         return;
     }
 
-    apply_damage(damage, {.ignore_deflector_shield_ = true});
+    // Plunder plays out on both consoles independently, as it did before
+    // versus_authority(). The owner's RoomDestroyed carries the original
+    // metaclass, which no longer matches the plundered-room sentinels.
+    apply_damage(damage,
+                 {.ignore_deflector_shield_ = true,
+                  .bypass_remote_authority_ = true});
 
     if (health_ == 0) {
 

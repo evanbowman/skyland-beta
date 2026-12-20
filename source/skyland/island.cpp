@@ -868,10 +868,13 @@ void Island::update(Time dt)
         for (auto it = chr_list.begin(); it not_eq chr_list.end();) {
             if (not(*it)->alive()) {
 
-                network::packet::ChrDiedV2 packet;
-                packet.chr_id_.set((*it)->id());
-                packet.near_island_ = this not_eq &APP.player_island();
-                network::transmit(packet);
+                if (not network::versus_authority() or
+                    (*it)->owner() == &APP.player()) {
+                    network::packet::ChrDiedV2 packet;
+                    packet.chr_id_.set((*it)->id());
+                    packet.near_island_ = this not_eq &APP.player_island();
+                    network::transmit(packet);
+                }
 
                 on_character_died(**it);
 
@@ -1115,7 +1118,14 @@ void Island::update(Time dt)
                 PLATFORM.speaker().play_sound("explosion1", 2);
             }
 
-            if (PLATFORM.network_peer().is_connected()) {
+            if (network::versus_authority()) {
+                // Rooms on the opponent's island can't reach zero health here
+                // except through the owner's own RoomDestroyed, so only the
+                // owner reports, and without delay.
+                if (&owner() == &APP.player()) {
+                    sync();
+                }
+            } else if (PLATFORM.network_peer().is_connected()) {
                 if (not APP.on_timeout(sync_delay, sync)) {
                     // Explanation: we don't want to transmit the room destroyed
                     // packet right away. We only transmit room destroyed

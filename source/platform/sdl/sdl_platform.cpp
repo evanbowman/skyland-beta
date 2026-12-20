@@ -4880,6 +4880,7 @@ typedef SOCKET socket_t;
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int socket_t;
@@ -5182,6 +5183,15 @@ struct NetworkPeerImpl
 
 static void session_thread_main(NetworkPeerImpl* impl)
 {
+    // Game packets are tiny; Nagle's algorithm would hold them back for tens
+    // of milliseconds waiting to coalesce.
+    int nodelay = 1;
+    setsockopt(impl->sock,
+               IPPROTO_TCP,
+               TCP_NODELAY,
+               (const char*)&nodelay,
+               sizeof(nodelay));
+
 #ifdef _WIN32
     u_long nonblocking = 1;
     ioctlsocket(impl->sock, FIONBIO, &nonblocking);

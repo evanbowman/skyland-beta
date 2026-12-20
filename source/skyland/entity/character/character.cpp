@@ -14,6 +14,7 @@
 #include "script/listBuilder.hpp"
 #include "skyland/entity/misc/smokeParticle.hpp"
 #include "skyland/island.hpp"
+#include "skyland/network.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/decimator.hpp"
 #include "skyland/rooms/infirmary.hpp"
@@ -1388,6 +1389,8 @@ void Character::apply_damage(Health damage)
         room->update_description();
     }
 
+    const auto prev_health = health_;
+
     int current = health_;
     current -= damage;
 
@@ -1395,6 +1398,11 @@ void Character::apply_damage(Health damage)
         health_ = 0;
     } else {
         health_ = current;
+    }
+
+    if (health_ == 0 and prev_health > 0 and not owner_is_player_ and
+        network::versus_authority()) {
+        health_ = 1;
     }
 }
 

@@ -86,7 +86,28 @@ public:
     void receive(const network::packet::PlayMusic& packet) override;
 
 
+    void receive(const network::packet::RoomHealthSync& packet) override;
+
+
+    void receive(const network::packet::ChrHealthSync& packet) override;
+
+
 private:
+    void update_health_sync(Time delta);
+
+    struct HealthSync
+    {
+        // Health last reported for the room whose top-left corner is at
+        // [x][y], or -1 if nothing has been reported there.
+        Health rooms_[16][16];
+        u32 room_index_ = 0;
+        u32 chr_index_ = 0;
+        Time trickle_timer_ = 0;
+        bool trickle_chr_ = false;
+    };
+
+    DynamicMemory<HealthSync> health_sync_;
+
     u64 ping_send_time_ = 0;
     Time heartbeat_interval_ = seconds(5);
     Time heartbeat_send_counter_ = 0;

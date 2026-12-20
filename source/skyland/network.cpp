@@ -10,6 +10,7 @@
 
 
 #include "network.hpp"
+#include "skyland.hpp"
 
 
 
@@ -92,12 +93,22 @@ void poll_messages(Listener& listener)
             HANDLE_MESSAGE(packet::CoOpSyncBlock)
             HANDLE_MESSAGE(packet::CoOpSyncChr)
             HANDLE_MESSAGE(packet::CoOpSyncEnd)
+            HANDLE_MESSAGE(packet::RoomHealthSync)
+            HANDLE_MESSAGE(packet::ChrHealthSync)
         }
 
         error("garbled message!?");
         PLATFORM.network_peer().disconnect();
         return;
     }
+}
+
+
+
+bool versus_authority()
+{
+    return APP.game_mode() == App::GameMode::multiplayer and
+           PLATFORM.network_peer().is_connected();
 }
 
 

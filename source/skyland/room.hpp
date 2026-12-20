@@ -438,6 +438,9 @@ public:
     {
         bool ignore_deflector_shield_ = false;
 
+        // See network::versus_authority().
+        bool bypass_remote_authority_ = false;
+
         static DamageConfiguration create()
         {
             return {};

@@ -627,6 +627,36 @@ struct CoOpSyncEnd
 
 
 
+// Versus mode: the console that owns an island periodically reports the
+// health of its rooms, and the opponent overwrites its predicted values.
+struct RoomHealthSync
+{
+    Header header_;
+    u8 x_ : 4;
+    u8 y_ : 4;
+    HostInteger<MetaclassIndex> metaclass_index_;
+    HostInteger<u16> health_;
+
+    static const auto mt = Header::MessageType::room_health_sync;
+};
+
+
+
+struct ChrHealthSync
+{
+    Header header_;
+    HostInteger<CharacterId> chr_id_;
+    u8 health_;
+    // Same convention as ChrDiedV2: true if the character stands on the
+    // receiver's own island.
+    bool near_island_;
+    u8 unused_[1];
+
+    static const auto mt = Header::MessageType::chr_health_sync;
+};
+
+
+
 } // namespace packet
 
 
@@ -903,6 +933,18 @@ public:
     }
 
 
+    virtual void receive(const packet::RoomHealthSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
+    virtual void receive(const packet::ChrHealthSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
     virtual void error(const char* err)
     {
     }
@@ -911,6 +953,14 @@ public:
 
 
 void poll_messages(Listener& listener);
+
+
+
+// In versus mode, each console is authoritative over its own island and its
+// own characters. The opponent's rooms and characters never reach zero health
+// locally; they wait for the owner's RoomDestroyed / ChrDiedV2. Not used in
+// co-op, where both players share one island and the host runs the AI.
+bool versus_authority();
 
 
 

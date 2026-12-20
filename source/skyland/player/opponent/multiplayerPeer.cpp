@@ -28,7 +28,14 @@ namespace skyland
 
 
 MultiplayerPeer::MultiplayerPeer()
+    : health_sync_(allocate<HealthSync>("mp-health-sync"))
 {
+    for (auto& col : health_sync_->rooms_) {
+        for (auto& h : col) {
+            h = -1;
+        }
+    }
+
     if (PLATFORM.network_peer().interface() ==
         Platform::NetworkPeer::Interface::internet) {
         heartbeat_interval_ = seconds(1);
@@ -44,6 +51,8 @@ void MultiplayerPeer::update(Time delta)
     } else {
         PLATFORM.fatal("connection interrupted");
     }
+
+    update_health_sync(delta);
 
     heartbeat_send_counter_ += delta;
     heartbeat_recv_counter_ += delta;
@@ -74,6 +83,150 @@ static u8 invert_axis(u8 x_coord)
     // size between games, and players are not allowed to build terrain in
     // multiplayer mode.
     return (APP.player_island().terrain().size() - 1) - x_coord;
+}
+
+
+
+// See network::versus_authority(). We report the health of our own rooms and
+// characters, so that the other console can correct its predictions. The link
+// spends most of its time idle, so this costs almost nothing, but stay out of
+// the way of gameplay packets.
+void MultiplayerPeer::update_health_sync(Time delta)
+{
+    if (not network::versus_authority() or not APP.opponent_island()) {
+        return;
+    }
+
+    auto& peer = PLATFORM.network_peer();
+    if (peer.send_queue_size() > 1) {
+        return;
+    }
+
+    auto& hs = *health_sync_;
+
+    auto send_room = [&](Room& room) {
+        const auto pos = room.position();
+        network::packet::RoomHealthSync p;
+        p.x_ = pos.x;
+        p.y_ = pos.y;
+        p.metaclass_index_.set(room.metaclass_index());
+        p.health_.set(room.health());
+        network::transmit(p);
+        hs.rooms_[pos.x][pos.y] = room.health();
+    };
+
+    auto& rooms = APP.player_island().rooms();
+
+    // Changes first, at most one per frame.
+    for (auto& room : rooms) {
+        const auto pos = room->position();
+        if (room->health() > 0 and pos.x < 16 and pos.y < 16 and
+            hs.rooms_[pos.x][pos.y] not_eq room->health()) {
+            send_room(*room);
+            return;
+        }
+    }
+
+    // Then a slow sweep over everything, which repairs whatever the other
+    // console predicted wrong after our last report.
+    hs.trickle_timer_ += delta;
+    if (hs.trickle_timer_ < milliseconds(50)) {
+        return;
+    }
+    hs.trickle_timer_ = 0;
+
+    hs.trickle_chr_ = not hs.trickle_chr_;
+
+    if (not hs.trickle_chr_) {
+        if (rooms.size() == 0) {
+            return;
+        }
+        if (hs.room_index_ >= rooms.size()) {
+            hs.room_index_ = 0;
+        }
+        auto& room = *rooms[hs.room_index_++];
+        const auto pos = room.position();
+        if (room.health() > 0 and pos.x < 16 and pos.y < 16) {
+            send_room(room);
+        }
+        return;
+    }
+
+    u32 index = 0;
+    Character* found = nullptr;
+    bool found_near = false;
+
+    auto visit = [&](Island& isle, Character& chr) {
+        if (found or chr.owner() not_eq &APP.player() or chr.health() == 0) {
+            return;
+        }
+        if (index++ == hs.chr_index_) {
+            found = &chr;
+            found_near = &isle not_eq &APP.player_island();
+        }
+    };
+
+    auto visit_island = [&](Island& isle) {
+        for (auto& room : isle.rooms()) {
+            for (auto& chr : room->characters()) {
+                visit(isle, *chr);
+            }
+        }
+        for (auto& chr : isle.outdoor_characters()) {
+            visit(isle, *chr);
+        }
+    };
+
+    visit_island(APP.player_island());
+    visit_island(*APP.opponent_island());
+
+    if (not found) {
+        hs.chr_index_ = 0;
+        return;
+    }
+    ++hs.chr_index_;
+
+    network::packet::ChrHealthSync p;
+    p.chr_id_.set(found->id());
+    p.health_ = found->health();
+    p.near_island_ = found_near;
+    network::transmit(p);
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::RoomHealthSync& packet)
+{
+    if (not APP.opponent_island()) {
+        return;
+    }
+
+    auto room = APP.opponent_island()->get_room(
+        {invert_axis(packet.x_), packet.y_});
+
+    // A health of zero means the room is already on its way out here, e.g.
+    // from the owner's RoomDestroyed or a local plunder. Don't revive it.
+    if (room and room->health() > 0 and
+        room->metaclass_index() == packet.metaclass_index_.get()) {
+        room->__set_health(packet.health_.get());
+        room->update_description();
+    }
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::ChrHealthSync& packet)
+{
+    Island* island = packet.near_island_ ? &player_island() : opponent_island();
+    if (not island) {
+        return;
+    }
+
+    auto chr = island->find_character_by_id(packet.chr_id_.get()).first;
+    if (chr and chr->owner() not_eq &APP.player() and chr->health() > 0 and
+        packet.health_ > 0) {
+        chr->__set_health(packet.health_);
+    }
 }
 
 
@@ -151,7 +304,9 @@ void MultiplayerPeer::receive(const network::packet::RoomDestroyed& packet)
     Island* island = nullptr;
 
     if (packet.near_island_) {
-        island = &APP.player_island();
+        // We're authoritative for our own island; see
+        // network::versus_authority().
+        return;
     } else {
         if (APP.opponent_island()) {
             island = APP.opponent_island();
@@ -171,7 +326,8 @@ void MultiplayerPeer::receive(const network::packet::RoomDestroyed& packet)
             auto mt = load_metaclass(packet.metaclass_index_.get());
             if (mt and str_cmp((*room->metaclass())->name(), (*mt)->name()) ==
                            0) {
-                room->apply_damage(Room::health_upper_limit());
+                room->apply_damage(Room::health_upper_limit(),
+                                   {.bypass_remote_authority_ = true});
             }
         }
     }
@@ -288,8 +444,9 @@ void MultiplayerPeer::receive(const network::packet::ChrDiedV2& packet)
         auto found = island->find_character_by_id(packet.chr_id_.get());
 
         if (found.first) {
-            // kill character
-            found.first->apply_damage(Character::max_health);
+            // Not apply_damage(): that would stop at 1 health for the
+            // opponent's characters. See network::versus_authority().
+            found.first->__set_health(0);
         }
     }
 }
