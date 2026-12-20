@@ -803,6 +803,13 @@
 
 (assert-eq (buffer-read temp 0 5) '(1 2 3 4 255)) ;; Make sure it's still there...
 
+;; Out of range and malformed accesses must be rejected, not performed.
+(assert-v (not (buffer-write! temp -1 '(1 2))))
+(assert-v (not (buffer-write! temp 0 '(1 sym 3))))
+(assert-v (not (buffer-read temp -1 2)))
+(assert-v (not (buffer-read temp 0 -2)))
+(assert-eq (buffer-read temp 0 5) '(1 2 3 4 255))
+
 (assert-eq 2147483647 (bytes-to-int (int-to-bytes 2147483647)))
 
 (let ((str "こんにちは！"))

@@ -81,6 +81,9 @@ static u8 invert_axis(u8 x_coord)
 void MultiplayerPeer::receive(const network::packet::RoomConstructed& packet)
 {
     auto metac = load_metaclass(packet.metaclass_index_.get());
+    if (not metac) {
+        return;
+    }
 
     if (APP.opponent_island()) {
         const auto size = (*metac)->constructed_size();
@@ -165,10 +168,9 @@ void MultiplayerPeer::receive(const network::packet::RoomDestroyed& packet)
             // We want to at least make sure that the destroyed room is an
             // instance of the same class as the room at the target
             // coordinates. This clears up a few edge-cases.
-            if (str_cmp(
-                    (*room->metaclass())->name(),
-                    (*load_metaclass(packet.metaclass_index_.get()))->name()) ==
-                0) {
+            auto mt = load_metaclass(packet.metaclass_index_.get());
+            if (mt and str_cmp((*room->metaclass())->name(), (*mt)->name()) ==
+                           0) {
                 room->apply_damage(Room::health_upper_limit());
             }
         }

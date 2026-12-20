@@ -253,6 +253,9 @@ public:
             } else {
                 // Create room if it doesn't exist.
                 auto mt = load_metaclass(rx.room_metaclass_);
+                if (not mt) {
+                    continue;
+                }
                 (*mt)->create(&island, {rx.x_, rx.y_});
                 if (auto room = island.get_room({rx.x_, rx.y_})) {
                     room->__set_health(rx.health_);

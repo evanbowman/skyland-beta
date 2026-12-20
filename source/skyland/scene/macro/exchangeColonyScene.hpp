@@ -171,6 +171,15 @@ public:
                 name.push_back(c);
             }
 
+            // The peer's payload is untrusted: an unknown shape is fatal in
+            // make_sector. Block types index function tables in the macro
+            // engine, and are checked below.
+            if (rx->payload_.shape_ >=
+                terrain::Sector::Shape::reserved_important_never_use) {
+                PLATFORM.network_peer().disconnect();
+                return make_scene<MacroverseScene>(true);
+            }
+
             m.erase_sector(exchange_sector_);
 
             if (auto s = m.make_sector(exchange_sector_, rx->payload_.shape_)) {
@@ -181,9 +190,18 @@ public:
                             const auto ind = z * s->size().x * s->size().y +
                                              x * s->size().y + y;
 
-                            auto b = (terrain::Type)rx->payload_.blocks_[ind];
+                            // NOTE: larger sectors read past blocks_ into
+                            // reserved_, so bound the index by the schema.
+                            const u32 max_blocks =
+                                sizeof(Schema) -
+                                offsetof(Schema::Payload, blocks_);
+                            auto b = (u32)ind < max_blocks
+                                         ? (terrain::Type)((u8*)rx->payload_
+                                                               .blocks_)[ind]
+                                         : terrain::Type::air;
 
-                            if (b == terrain::Type::selector) {
+                            if (b == terrain::Type::selector or
+                                b >= terrain::Type::count) {
                                 s->set_block({x, y, z}, terrain::Type::air);
                             } else {
                                 s->set_block({x, y, z}, b);

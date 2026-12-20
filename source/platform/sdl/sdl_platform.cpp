@@ -1001,8 +1001,32 @@ static const Platform::Extensions extensions{
 
             // QR-code URLs are stored without a scheme (phone scanners add one
             // automatically); OS URL launchers require an explicit scheme.
-            if (full.find("://") == std::string::npos) {
+            // A scheme must lead the url: "://" in a query string isn't one.
+            auto scheme_end = full.find("://");
+            bool has_any_scheme = scheme_end not_eq std::string::npos and
+                                  scheme_end > 0 and isalpha((u8)full[0]);
+            for (size_t i = 0; has_any_scheme and i < scheme_end; ++i) {
+                const u8 c = full[i];
+                if (not isalnum(c) and c not_eq '+' and c not_eq '-' and
+                    c not_eq '.') {
+                    has_any_scheme = false;
+                }
+            }
+            if (not has_any_scheme) {
                 full = "https://" + full;
+            }
+
+            // The OS hands other schemes (file://, custom protocol handlers)
+            // to arbitrary local programs, and the url may come from a
+            // user-overridable config script.
+            auto has_scheme = [&full](const char* scheme) {
+                return SDL_strncasecmp(
+                           full.c_str(), scheme, strlen(scheme)) == 0;
+            };
+            if (not has_scheme("https://") and not has_scheme("http://")) {
+                warning(format("refusing to open non-http url: %",
+                               full.c_str()));
+                return;
             }
 
             if (SDL_OpenURL(full.c_str()) not_eq 0) {
@@ -1870,9 +1894,46 @@ struct AlignedBuffer
 
 static std::map<std::string, AlignedBuffer> files;
 
+
+
+// Scripts pass arbitrary paths through to load_file, so we must not let a
+// path climb out of the resource directory. Windows strips trailing dots and
+// spaces from path segments, hence rejecting any segment made only of those.
+static bool escapes_resource_dir(const char* path)
+{
+    const char* seg = path;
+    for (const char* p = path;; ++p) {
+        if (*p == '/' or *p == '\\' or *p == '\0') {
+            int dots = 0;
+            bool only_dots_and_spaces = p - seg >= 2;
+            for (const char* s = seg; s < p; ++s) {
+                if (*s == '.') {
+                    ++dots;
+                } else if (*s not_eq ' ') {
+                    only_dots_and_spaces = false;
+                }
+            }
+            if (only_dots_and_spaces and dots >= 2) {
+                return true;
+            }
+            if (*p == '\0') {
+                return false;
+            }
+            seg = p + 1;
+        }
+    }
+}
+
+
+
 std::pair<const char*, u32> Platform::load_file(const char* folder,
                                                 const char* filename) const
 {
+    if (escapes_resource_dir(folder) or escapes_resource_dir(filename)) {
+        warning(format("rejected file path %/%", folder, filename));
+        return {nullptr, 0};
+    }
+
     std::string name;
     if (strlen(folder)) {
         name += std::string(folder) + PATH_DELIMITER;
@@ -4839,10 +4900,31 @@ std::queue<std::string> outgoing_lines;
 std::atomic<bool> server_running = false;
 } // namespace
 
+// A web page can make the browser send an http request to a localhost port,
+// and the console would evaluate the request lines. Real console clients never
+// send anything that looks like an http request line.
+static bool looks_like_http(const std::string& line)
+{
+    auto pos = line.find(" HTTP/");
+    if (pos == std::string::npos or pos == 0) {
+        return false;
+    }
+    for (size_t i = 0; i < line.size() and line[i] not_eq ' '; ++i) {
+        if (line[i] < 'A' or line[i] > 'Z') {
+            return false;
+        }
+    }
+    return true;
+}
+
+
+
 static void handle_client(socket_t sock)
 {
     char buffer[1024];
     std::string line_buffer;
+    bool first_line = true;
+    static const size_t max_line_length = 4096;
 
     // Set socket timeout for recv
 #ifdef _WIN32
@@ -4901,16 +4983,29 @@ static void handle_client(socket_t sock)
 
         if (received > 0) {
             buffer[received] = '\0';
+            bool reject = false;
             for (int i = 0; i < received; i++) {
                 if (buffer[i] == '\n' || buffer[i] == '\r') {
                     if (!line_buffer.empty()) {
+                        if (first_line and looks_like_http(line_buffer)) {
+                            reject = true;
+                            break;
+                        }
+                        first_line = false;
                         std::lock_guard<std::mutex> lock(console_mutex);
                         incoming_lines.push(line_buffer);
                         line_buffer.clear();
                     }
-                } else {
+                } else if (line_buffer.size() < max_line_length) {
                     line_buffer += buffer[i];
+                } else {
+                    reject = true;
+                    break;
                 }
+            }
+            if (reject) {
+                printf("Rejected remote console client\n");
+                break;
             }
         } else if (received == 0) {
             // Graceful disconnect
@@ -5077,6 +5172,10 @@ struct NetworkPeerImpl
 
     std::mutex recv_mutex;
     std::vector<u8> recv_buffer;
+
+    // poll_message() hands out a pointer to this copy, because the session
+    // thread may reallocate recv_buffer as soon as the lock is released.
+    std::array<u8, 6> polled_message;
 };
 
 
@@ -5518,8 +5617,12 @@ Optional<Platform::NetworkPeer::Message> Platform::NetworkPeer::poll_message()
         return {};
     auto impl = (NetworkPeerImpl*)impl_;
     std::lock_guard<std::mutex> lock(impl->recv_mutex);
-    if (impl->recv_buffer.size() >= 6) {
-        return Message{impl->recv_buffer.data(), 6};
+    if (impl->recv_buffer.size() >= impl->polled_message.size()) {
+        memcpy(impl->polled_message.data(),
+               impl->recv_buffer.data(),
+               impl->polled_message.size());
+        return Message{impl->polled_message.data(),
+                       (u32)impl->polled_message.size()};
     }
     return {};
 }
@@ -5531,6 +5634,7 @@ void Platform::NetworkPeer::poll_consume(u32 length)
         return;
     auto impl = (NetworkPeerImpl*)impl_;
     std::lock_guard<std::mutex> lock(impl->recv_mutex);
+    length = std::min<u32>(length, impl->recv_buffer.size());
     impl->recv_buffer.erase(impl->recv_buffer.begin(),
                             impl->recv_buffer.begin() + length);
 }

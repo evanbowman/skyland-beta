@@ -35,6 +35,7 @@ Value* make_bytecode_function(Value* bytecode);
 Value* make_symtab_symbol(int index);
 const char* load_from_symtab(int offset);
 static constexpr const u32 symtab_stride = 32;
+u16 external_symtab_count();
 
 
 void lexical_frame_push();

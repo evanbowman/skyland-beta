@@ -831,7 +831,8 @@ lisp::Value* App::invoke_script(
         err_handler = on_err;
     }
 
-    if (is_developer_mode() and not PLATFORM.network_peer().is_connected() and
+    if ((is_developer_mode() or conf.allow_flash_override_) and
+        not PLATFORM.network_peer().is_connected() and
         game_mode_ not_eq GameMode::tutorial and not conf.rom_fs_only_) {
 
         Vector<char> buffer;

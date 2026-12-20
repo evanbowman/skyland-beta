@@ -361,7 +361,19 @@ void MultiplayerSettingsScene::receive(
         return;
     }
 
-    vs_parameters_[packet.parameter_id_] = packet.value_.get();
+    if (packet.parameter_id_ >= vs_parameters_.size()) {
+        return;
+    }
+
+    const auto& info = param_info[packet.parameter_id_];
+    auto value = packet.value_.get();
+    if (value < info.lower_limit_) {
+        value = info.lower_limit_;
+    } else if (value > info.upper_limit_) {
+        value = info.upper_limit_;
+    }
+
+    vs_parameters_[packet.parameter_id_] = value;
     update_parameter(packet.parameter_id_);
 }
 

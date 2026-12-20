@@ -1610,10 +1610,11 @@ Value* builtin_buffer_read(int argc)
     L_EXPECT_OP(1, integer);
     L_EXPECT_OP(2, databuffer);
 
-    u16 len = L_LOAD_INT(0);
-    u16 offset = L_LOAD_INT(1);
+    int len = L_LOAD_INT(0);
+    int offset = L_LOAD_INT(1);
 
-    if (offset + len >= SCRATCH_BUFFER_SIZE) {
+    if (len < 0 or offset < 0 or len >= SCRATCH_BUFFER_SIZE or
+        offset >= SCRATCH_BUFFER_SIZE or offset + len >= SCRATCH_BUFFER_SIZE) {
         return make_boolean(false);
     }
 
@@ -1638,10 +1639,23 @@ Value* builtin_buffer_write(int argc)
         return make_boolean(false); // TODO: error
     }
 
-    u16 len = length(get_op(0));
-    u16 offset = L_LOAD_INT(1);
+    // NOTE: int, not u16: on desktop, the value pool is large enough to build a
+    // list longer than 65535 elements, which would wrap past the bounds check.
+    int len = length(get_op(0));
+    int offset = L_LOAD_INT(1);
 
-    if (offset + len >= SCRATCH_BUFFER_SIZE) {
+    if (offset < 0 or offset >= SCRATCH_BUFFER_SIZE or
+        offset + len >= SCRATCH_BUFFER_SIZE) {
+        return make_boolean(false); // TODO: error
+    }
+
+    bool all_integers = true;
+    l_foreach(get_op0(), [&](Value* val) {
+        if (val->type() not_eq Value::Type::integer) {
+            all_integers = false;
+        }
+    });
+    if (not all_integers) {
         return make_boolean(false); // TODO: error
     }
 

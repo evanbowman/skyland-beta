@@ -52,8 +52,17 @@ void FreebuildTeam::receive(const network::packet::MacroSetBlock& p)
         orientation %= 4;
     }
 
+    // The peer's packet is untrusted: the bitfields allow coordinates past the
+    // edge of the sector, and get_block/set_block do no bounds checking.
+    const auto size = macrocosm().sector().size();
+    if (coord.x >= size.x or coord.y >= size.y or coord.z >= size.z or
+        p.type_ >= (u8)terrain::Type::count) {
+        return;
+    }
+
     auto& existing = macrocosm().sector().get_block(coord);
-    if (existing.type() == terrain::Type::selector) {
+    if (existing.type() == terrain::Type::selector and p.x_ < size.x and
+        p.y_ < size.y and p.z_ + 1 < size.z) {
         macrocosm().sector().set_cursor({p.x_, p.y_, u8(p.z_ + 1)});
     }
 

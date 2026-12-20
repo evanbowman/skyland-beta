@@ -2008,8 +2008,28 @@ Value* get_list(Value* list, u32 position)
 }
 
 
+// Bytecode loaded from an object file could pop more than it pushed. On desktop,
+// guard against walking off the bottom of the operand stack, as a script that
+// corrupts interpreter memory there could reach the host os.
+#if defined(__GBA__) or defined(__NDS__)
+static constexpr bool check_operand_stack_underflow = false;
+#else
+static constexpr bool check_operand_stack_underflow = true;
+#endif
+
+
+static void operand_stack_require(u32 count)
+{
+    if (check_operand_stack_underflow and
+        L_CTX.operand_stack_->size() < count) {
+        Platform::fatal("LISP stack underflow.");
+    }
+}
+
+
 void pop_op()
 {
+    operand_stack_require(1);
     L_CTX.operand_stack_->pop_back();
 }
 
@@ -2024,6 +2044,7 @@ void push_op(Value* operand)
 
 void insert_op(u32 offset, Value* operand)
 {
+    operand_stack_require(offset);
     auto& stack = L_CTX.operand_stack_;
     auto pos = stack->end() - offset;
     stack->insert(pos, operand);
@@ -2032,6 +2053,7 @@ void insert_op(u32 offset, Value* operand)
 
 Value* get_op0()
 {
+    operand_stack_require(1);
     auto& stack = L_CTX.operand_stack_;
     return stack->back();
 }
@@ -2039,6 +2061,7 @@ Value* get_op0()
 
 Value* get_op1()
 {
+    operand_stack_require(2);
     auto& stack = L_CTX.operand_stack_;
     return *(stack->end() - 2);
 }

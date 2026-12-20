@@ -97,6 +97,11 @@ void CoOpTeam::receive(const network::packet::Echo& packet)
 
 void CoOpTeam::receive(const network::packet::RoomConstructed& packet)
 {
+    auto metac = load_metaclass(packet.metaclass_index_.get());
+    if (not metac) {
+        return;
+    }
+
     if (auto room = APP.player_island().get_room({packet.x_, packet.y_})) {
         // Co-op player managed to construct a room in exactly the same slot as
         // one of our own, tell the other player that the room was destroyed.
@@ -110,8 +115,6 @@ void CoOpTeam::receive(const network::packet::RoomConstructed& packet)
         // Destroy our own copy, as it overlaps with the other player's.
         room->apply_damage(Room::health_upper_limit());
     }
-
-    auto metac = load_metaclass(packet.metaclass_index_.get());
 
     RoomCoord pos{packet.x_, packet.y_};
 
@@ -365,10 +368,9 @@ void CoOpTeam::receive(const network::packet::RoomDestroyed& packet)
             // We want to at least make sure that the destroyed room is an
             // instance of the same class as the room at the target
             // coordinates. This clears up a few edge-cases.
-            if (str_cmp(
-                    (*room->metaclass())->name(),
-                    (*load_metaclass(packet.metaclass_index_.get()))->name()) ==
-                0) {
+            auto mt = load_metaclass(packet.metaclass_index_.get());
+            if (mt and str_cmp((*room->metaclass())->name(), (*mt)->name()) ==
+                           0) {
                 room->apply_damage(Room::health_upper_limit());
             }
         }

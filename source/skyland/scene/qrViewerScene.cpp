@@ -225,18 +225,13 @@ void ConfiguredURLQRViewerScene::enter(Scene& prev)
 {
     // NOTE: enabling developer mode does not allow the player to record
     // highscores. But, we do want the software to be resiliant to future
-    // changes, and we make a temporary exception, allowing users to run custom
-    // scripts if and only if we're reading the config script for the highscore
-    // server url.
-    const bool was_developer_mode = APP.is_developer_mode();
-    APP.set_developer_mode(true);
-
-    auto v = APP.invoke_script(config_path_.c_str());
+    // changes, and we make an exception, allowing users to override the config
+    // script for the highscore server url.
+    auto v = APP.invoke_script(config_path_.c_str(),
+                               {.allow_flash_override_ = true});
     if (v->type() not_eq lisp::Value::Type::string) {
         Platform::fatal("url lisp script returned non-string result");
     }
-
-    APP.set_developer_mode(was_developer_mode);
 
     auto temp = allocate<StringBuffer<500>>("temp-buf-qr");
     // Prepend the url from config.

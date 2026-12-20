@@ -226,6 +226,126 @@ Optional<T> read_mem(Vector<char>::Iterator& it, Vector<char>::Iterator end)
 }
 
 
+#ifndef __GBA__
+// Object files may come from the save file, which scripts can write arbitrary
+// bytes to, and the vm does no bounds checking of its own. So before running
+// loaded bytecode, check that every jump lands on an instruction boundary
+// within the function, that there are no opcodes carrying raw pointers, and
+// that symbol table indices are in range.
+static bool verify_bytecode(const u8* code, u32 size)
+{
+    using namespace instruction;
+
+    u8 starts[SCRATCH_BUFFER_SIZE / 8] = {};
+    auto is_start = [&](s32 pc) {
+        return pc >= 0 and (u32)pc < size and (starts[pc / 8] & (1 << pc % 8));
+    };
+
+    auto inst_size = [&](u32 pc) -> u32 {
+        auto hdr = (const Header*)(code + pc);
+        if (hdr->op_ == PushString::op()) {
+            if (pc + sizeof(PushString) > size) {
+                return 0;
+            }
+            return sizeof(PushString) + ((const PushString*)hdr)->length_;
+        }
+        return instruction_size(*hdr);
+    };
+
+    u32 pc = 0;
+    while (pc < size) {
+        auto hdr = (Header*)(code + pc);
+        auto sz = inst_size(pc);
+        if (sz == 0 or pc + sz > size) {
+            return false;
+        }
+        switch (hdr->op_) {
+        case LoadVarRT::op():
+        case PushSymbolRT::op():
+        case LexicalDefRT::op():
+        case SetVarRT::op():
+            return false;
+        }
+        if (is_symtab_opcode(hdr)) {
+            if (((const LoadSymtab*)hdr)->symtab_index_.get() >=
+                external_symtab_count()) {
+                return false;
+            }
+        }
+        starts[pc / 8] |= 1 << pc % 8;
+        pc += sz;
+    }
+
+    // Jumps within a nested lambda are relative to the start of the lambda's
+    // body, so track a stack of jump bases, mirroring the depth counting in
+    // parse_and_link_bytecode.
+    s32 bases[32];
+    int depth = 0;
+    bases[0] = 0;
+
+    pc = 0;
+    while (pc < size) {
+        auto hdr = (const Header*)(code + pc);
+        const s32 base = bases[depth];
+        switch (hdr->op_) {
+        case Jump::op():
+            if (not is_start(base + ((const Jump*)hdr)->offset_.get())) {
+                return false;
+            }
+            break;
+
+        case JumpIfFalse::op():
+            if (not is_start(base + ((const JumpIfFalse*)hdr)->offset_.get())) {
+                return false;
+            }
+            break;
+
+        case SmallJump::op():
+            if (not is_start(base + ((const SmallJump*)hdr)->offset_)) {
+                return false;
+            }
+            break;
+
+        case SmallJumpIfFalse::op():
+        case SmallJumpIfTrue::op():
+            if (not is_start(base + ((const SmallJumpIfFalse*)hdr)->offset_)) {
+                return false;
+            }
+            break;
+
+        case SmallJumpNotEqual::op():
+            if (not is_start(base +
+                             ((const SmallJumpNotEqual*)hdr)->offset_)) {
+                return false;
+            }
+            break;
+
+        case PushLambda::op():
+            if (not is_start(base +
+                             ((const PushLambda*)hdr)->lambda_end_.get())) {
+                return false;
+            }
+            if (depth + 1 == sizeof bases / sizeof bases[0]) {
+                return false;
+            }
+            bases[++depth] = pc + sizeof(PushLambda);
+            break;
+
+        case RetNil::op():
+        case Ret::op():
+            if (depth > 0) {
+                --depth;
+            }
+            break;
+        }
+        pc += inst_size(pc);
+    }
+
+    return true;
+}
+#endif
+
+
 // Returns the size of the function's bytecode, or zero if the bytecode is
 // malformed, runs past the end of the file, or would not fit in a bytecode
 // buffer.
@@ -566,6 +686,10 @@ Value* ObjectFile::load(const Fingerprint& f, const char* path)
 
         const auto sym_index = link_symbol(
             def_header->sym_.get(), relocation_table_, relocatable_);
+        if (sym_index >= external_symtab_count()) {
+            return make_error(
+                ::format("invalid symbol index in object file (%)", path));
+        }
 
         auto bc_size = parse_and_link_bytecode(
             it, bytes_.end(), relocation_table_, relocatable_);
@@ -607,6 +731,18 @@ Value* ObjectFile::load(const Fingerprint& f, const char* path)
         for (u32 j = 0; j < bc_size; ++j) {
             scratch->data_[write_cursor++] = *(it++);
         }
+
+        // NOTE: bytecode verification is mainly intended to prevent exploits on
+        // non-gba target platforms, to protect users.
+#ifndef __GBA__
+        if (not verify_bytecode((const u8*)scratch->data_ + offset, bc_size)) {
+            for (u32 j = 0; j < bc_size; ++j) {
+                scratch->data_[offset + j] = instruction::Fatal::op();
+            }
+            return make_error(
+                ::format("invalid bytecode in object file (%)", path));
+        }
+#endif
 
         // Build the function value: cons(offset, databuffer)
         Protected off(make_integer(offset));

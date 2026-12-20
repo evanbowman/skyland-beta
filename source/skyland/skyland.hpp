@@ -412,6 +412,11 @@ public:
         bool rom_fs_only_ = false;
         bool exclude_delta_ = false;
 
+        // Allow a copy of the script in the save file to take precedence over
+        // the rom copy, as in developer mode, without enabling developer mode
+        // for whatever the script itself does.
+        bool allow_flash_override_ = false;
+
         static InvokeScriptConfig create()
         {
             return {};

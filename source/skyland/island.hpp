@@ -49,10 +49,19 @@ public:
         }
     };
 
+    // Room tiles are rendered into 16x16 matrices without bounds checks, and
+    // room positions may come from scripts or network peers.
+    static bool footprint_in_bounds(Room& room)
+    {
+        return room.position().x + room.size().x <= 16 and
+               room.position().y + room.size().y <= 16;
+    }
+
+
     bool add_room(RoomPtr<Room> insert,
                   const InsertRoomConf& conf = InsertRoomConf::create())
     {
-        if (rooms().full()) {
+        if (rooms().full() or not footprint_in_bounds(*insert)) {
             return false;
         }
         const bool defer = conf.defer_setup_roomtable_;
@@ -77,6 +86,12 @@ public:
         }
         if (auto room = room_pool::alloc<T>(
                 this, position, std::forward<Args>(args)...)) {
+            // Room stores its position in four-bit fields, so check the
+            // coordinate as passed in, not as stored.
+            if (position.x + room->size().x > 16 or
+                position.y + room->size().y > 16) {
+                return false;
+            }
             const bool defer = conf.defer_setup_roomtable_;
             if (rooms_.insert_room({room.release(), room_pool::deleter},
                                    defer)) {

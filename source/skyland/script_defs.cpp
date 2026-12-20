@@ -415,7 +415,7 @@ lisp::Value* load_obj_file(int argc)
     auto f = create_fingerprint(false);
     lisp::ObjectFile library(f);
     auto l = library.load(f, L_LOAD_STRING(0));
-    if (l == L_NIL) {
+    if (l == L_NIL or l->type() == lisp::Value::Type::error) {
         return l;
     }
     l_foreach(l, [](lisp::Value* v) {
@@ -1463,7 +1463,11 @@ BINDING_TABLE({
 
           switch (L_LOAD_INT(0)) {
           case 1:
-              app->start_console();
+              // The console evaluates lisp sent by any local process, so only
+              // let scripts open it if the player has opted into dev mode.
+              if (app->is_developer_mode()) {
+                  app->start_console();
+              }
               break;
           }
 
@@ -1613,6 +1617,11 @@ BINDING_TABLE({
               data->type() not_eq lisp::Value::Type::databuffer) {
 
               // TODO: raise error!
+              return lisp::make_boolean(false);
+          }
+
+          if (size->integer().value_ < 0 or
+              size->integer().value_ > SCRATCH_BUFFER_SIZE) {
               return lisp::make_boolean(false);
           }
 

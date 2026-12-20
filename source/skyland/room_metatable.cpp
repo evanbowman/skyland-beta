@@ -164,6 +164,10 @@ template <typename T> struct InfoImpl : public RoomMeta::Info
                 const RoomCoord& position,
                 const Island::InsertRoomConf& conf) const override
     {
+        const auto sz = constructed_size();
+        if (position.x + sz.x > 16 or position.y + sz.y > 16) {
+            return;
+        }
         if (not parent->add_room<T>(position, conf)) {
             if (not APP.is_developer_mode() and
                 not parent->rooms().full() and
