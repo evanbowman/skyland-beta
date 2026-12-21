@@ -503,19 +503,11 @@ void MultiplayerPeer::receive(const network::packet::ChrSetTargetV2& packet)
                 info.first->set_movement_path(std::move(*path));
                 return;
             }
-        } else if (packet.near_island_) {
-            // The room containing the opponent's character may have been
-            // destroyed here while the message was in transit.
-            return;
         } else {
-            auto str = format("chr id % not found!", packet.chr_id_.get());
-            for (auto& room : island->rooms()) {
-                for (auto& chr : room->characters()) {
-                    str += " ";
-                    str += stringify(chr->id());
-                }
-            }
-            Platform::fatal(str.c_str());
+            // The character may have died here while the message was in transit,
+            // even if the opponent has since recalled it to their own island.
+            // They'll drop it when our ChrDiedV2 arrives.
+            warning(format("chr id % not found!", packet.chr_id_.get()));
         }
     }
 }
@@ -543,6 +535,15 @@ void MultiplayerPeer::receive(const network::packet::ChrBoardedV2& packet)
     }
 
     auto dest_island = resolve_island(packet.transporter_near_);
+
+    if (dest_island == &player_island() and not dest_island->get_room(dst)) {
+        // We destroyed the destination room while the message was in transit, so
+        // the character is about to be lost. Tell its owner.
+        network::packet::ChrDiedV2 died;
+        died.chr_id_.set(packet.chr_id_.get());
+        died.near_island_ = false;
+        network::transmit(died);
+    }
 
     transport_character_impl(
         source_island, dest_island, packet.chr_id_.get(), dst);
@@ -591,6 +592,12 @@ void MultiplayerPeer::receive(const network::packet::ChrDiedV2& packet)
     if (island) {
 
         auto found = island->find_character_by_id(packet.chr_id_.get());
+
+        if (not found.first and opponent_island()) {
+            // It may have been transported while the message was in transit.
+            island = packet.near_island_ ? opponent_island() : &player_island();
+            found = island->find_character_by_id(packet.chr_id_.get());
+        }
 
         if (found.first) {
             // Not apply_damage(): that would stop at 1 health for the

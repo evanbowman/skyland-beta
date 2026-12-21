@@ -1030,6 +1030,17 @@ void Island::update(Time dt)
 
             for (auto& chr : room->characters()) {
                 // The room was destroyed, along with any inhabitants.
+                // RoomDestroyed doesn't cover this by itself: on the other
+                // console, the character may have already left the room.
+                if (network::versus_authority() and
+                    (&owner() == &APP.player() or
+                     chr->owner() == &APP.player())) {
+                    network::packet::ChrDiedV2 packet;
+                    packet.chr_id_.set(chr->id());
+                    packet.near_island_ = this not_eq &APP.player_island();
+                    network::transmit(packet);
+                }
+
                 on_character_died(*chr);
             }
 
