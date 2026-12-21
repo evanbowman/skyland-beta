@@ -1549,6 +1549,8 @@ struct TileInfo
     u16 palette;
     ColorConstant text_fg_color_;
     ColorConstant text_bg_color_;
+    // For map_n_ext tiles: 8x8 quarters overwritten by writes to map_n.
+    u8 hidden_quarters_ = 0;
 };
 
 
@@ -1659,29 +1661,19 @@ void Platform::set_tile(Layer layer,
 
     case Layer::map_0:
     case Layer::map_1: {
-        // Mirror of the map_n_ext case above: an 8x8 write lands on one
-        // quarter of a 16x16 ext tile. Split the ext tile into 8x8 tiles, so
-        // that the other three quarters survive, as they would on the gba.
-        const auto ext = layer == Layer::map_0 ? Layer::map_0_ext
-                                               : Layer::map_1_ext;
-        auto surface = layer == Layer::map_0 ? tile0_surface : tile1_surface;
+        // Mirror of the map_n_ext case above: an 8x8 write replaces one
+        // quarter of a 16x16 ext tile, while the other three quarters remain
+        // visible, as on the gba.
+        const auto ext =
+            layer == Layer::map_0 ? Layer::map_0_ext : Layer::map_1_ext;
         auto found_layer = tile_layers_.find(ext);
         if (found_layer not_eq tile_layers_.end()) {
             auto& ext_tiles = found_layer->second;
             auto found = ext_tiles.find({x / 2, y / 2});
             if (found not_eq ext_tiles.end()) {
-                auto info = found->second;
-                ext_tiles.erase(found);
-                if (surface and surface->h == 16) {
-                    auto& tiles = tile_layers_[layer];
-                    const int row = surface->w / 8;
-                    for (int q = 0; q < 4; ++q) {
-                        u16 qx = (x / 2) * 2 + (q & 1);
-                        u16 qy = (y / 2) * 2 + (q >> 1);
-                        TileDesc t =
-                            (q >> 1) * row + info.tile_desc * 2 + (q & 1);
-                        tiles[{qx, qy}] = {t, info.palette};
-                    }
+                found->second.hidden_quarters_ |= 1 << ((y & 1) * 2 + (x & 1));
+                if (found->second.hidden_quarters_ == 0xf) {
+                    ext_tiles.erase(found);
                 }
             }
         }
@@ -6441,6 +6433,42 @@ static void draw_tile_layer(Layer layer,
             }
         }
 
+        // An ext tile partially overwritten by map_n tiles: draw only its
+        // remaining quarters. The source rect is clipped to the texture first,
+        // as SDL_RenderCopy would, so that each quarter matches what the whole
+        // tile would have shown.
+        Buffer<std::pair<SDL_Rect, SDL_Rect>, 4> pieces;
+        if (is_ext_layer and tile_info.hidden_quarters_) {
+            int tex_w = 0, tex_h = 0;
+            SDL_QueryTexture(texture, nullptr, nullptr, &tex_w, &tex_h);
+            SDL_Rect bounds{0, 0, tex_w, tex_h};
+            SDL_Rect clipped;
+            if (not SDL_IntersectRect(&src, &bounds, &clipped)) {
+                continue;
+            }
+            for (int q = 0; q < 4; ++q) {
+                if (tile_info.hidden_quarters_ & (1 << q)) {
+                    continue;
+                }
+                const int qx = q & 1;
+                const int qy = q >> 1;
+                const int hw = clipped.w / 2;
+                const int hh = clipped.h / 2;
+                SDL_Rect qs{clipped.x + qx * hw,
+                            clipped.y + qy * hh,
+                            qx ? clipped.w - hw : hw,
+                            qy ? clipped.h - hh : hh};
+                SDL_Rect qd{dst.x + qx * 8, dst.y + qy * 8, 8, 8};
+                pieces.push_back({qs, qd});
+            }
+        } else {
+            pieces.push_back({src, dst});
+        }
+
+        for (auto& piece : pieces) {
+        const SDL_Rect src = piece.first;
+        const SDL_Rect dst = piece.second;
+
         // Check if this tile uses a special palette (13, 14, or 15)
         auto special_it = special_palettes.find(tile_info.palette);
         if (special_it != special_palettes.end()) {
@@ -6496,6 +6524,7 @@ static void draw_tile_layer(Layer layer,
             } else {
                 SDL_RenderCopy(renderer, texture, &src, &dst);
             }
+        }
         }
     }
 
