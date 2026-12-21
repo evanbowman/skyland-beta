@@ -6932,14 +6932,64 @@ struct RemoteConsoleState
     // dealing with keystrokes, which happen on a human timescale, the
     // probability of anything getting messed up is pretty small.
 
+    // The serial isr never allocates or frees scratch buffers (the pool isn't
+    // interrupt-safe). The main thread keeps rx_spare_ filled, the isr swaps
+    // it in when a line completes, and the main thread frees whatever the isr
+    // hands back. Main-thread code touching these must hold a SerialIrqGuard.
     Optional<DynamicMemory<ConsoleLine>> rx_in_progress_;
+    Optional<DynamicMemory<ConsoleLine>> rx_spare_;
     Buffer<DynamicMemory<ConsoleLine>, 4> rx_full_lines_;
 
     Optional<DynamicMemory<ConsoleLine>> tx_msg_;
+
+    // Set by the isr on Tab, cleared by completion_request().
+    bool tab_pending_ = false;
+
+    // Sending normally discards the line being typed. Completion output
+    // redraws it instead, so it has to survive.
+    bool tx_keeps_line_ = false;
+
+    // The last byte of tx_msg_ is still going out. Its send-complete interrupt
+    // finds nothing left to send, and would otherwise be read as input,
+    // replaying the last byte received (e.g. a Tab, in an endless loop).
+    bool tx_draining_ = false;
+
+    // Main thread only: the prompt passed to the last printline().
+    StringBuffer<16> prompt_;
 };
 
 
 static EWRAM_DATA Optional<RemoteConsoleState> remote_console_state;
+
+
+
+// libgba's irqDisable() unconditionally turns IME back on, so mask the serial
+// irq by hand, preserving whatever state we found.
+struct SerialIrqGuard
+{
+    SerialIrqGuard()
+    {
+        const u16 ime = REG_IME;
+        REG_IME = 0;
+        was_enabled_ = REG_IE & IRQ_SERIAL;
+        REG_IE = REG_IE & ~IRQ_SERIAL;
+        REG_IME = ime;
+    }
+
+    ~SerialIrqGuard()
+    {
+        if (was_enabled_) {
+            const u16 ime = REG_IME;
+            REG_IME = 0;
+            REG_IE = REG_IE | IRQ_SERIAL;
+            REG_IME = ime;
+        }
+    }
+
+    SerialIrqGuard(const SerialIrqGuard&) = delete;
+
+    bool was_enabled_;
+};
 
 
 
@@ -6955,6 +7005,11 @@ static void uart_serial_isr()
     }
 
     auto& state = *::remote_console_state;
+
+    if (state.tx_draining_) {
+        state.tx_draining_ = false;
+        return;
+    }
 
     const char data = REG_SIODATA8;
 
@@ -6976,10 +7031,13 @@ static void uart_serial_isr()
 
         REG_SIODATA8 = *((*state.tx_msg_)->end() - 1);
         (*state.tx_msg_)->pop_back();
-        state.rx_in_progress_.reset();
+        if ((*state.tx_msg_)->empty()) {
+            state.tx_draining_ = true;
+        }
+        if (state.rx_in_progress_ and not state.tx_keeps_line_) {
+            (*state.rx_in_progress_)->clear();
+        }
         return;
-    } else if (state.tx_msg_ and (*state.tx_msg_)->empty()) {
-        state.tx_msg_.reset();
     }
 
     // FIXME: I'm not seeing the receive_ready flag for some reason, but this
@@ -6992,28 +7050,39 @@ static void uart_serial_isr()
     // if (is_rcv) {
 
     if (data == '\r') {
-        if (state.rx_in_progress_) {
-            state.rx_full_lines_.push_back(std::move(*state.rx_in_progress_));
-            state.rx_in_progress_.reset();
+        if (state.rx_in_progress_ and not(*state.rx_in_progress_)->empty()) {
+            if (state.rx_spare_ and not state.rx_full_lines_.full()) {
+                state.rx_full_lines_.push_back(
+                    std::move(*state.rx_in_progress_));
+                state.rx_in_progress_ = std::move(*state.rx_spare_);
+                state.rx_spare_.reset();
+            } else {
+                // Lines are arriving faster than the main loop drains them.
+                (*state.rx_in_progress_)->clear();
+            }
         }
     } else if (data == 0x08 /* ASCII backspace */ or
                data == 0x7f /* Strange char used by picocom as a backspace */) {
-        if (state.rx_in_progress_) {
+        if (state.rx_in_progress_ and not(*state.rx_in_progress_)->empty()) {
             (*state.rx_in_progress_)->pop_back();
+        } else {
+            // Nothing to erase. Echoing the backspace would walk the terminal
+            // cursor back into the prompt.
+            return;
         }
     } else if (data == '\0') {
         // Hmm... how'd we end up with a null byte!?
+    } else if (data == '\t') {
+        state.tab_pending_ = true;
     } else {
-        if (not state.rx_in_progress_) {
-            state.rx_in_progress_ = allocate<ConsoleLine>("uart-rx-buffer");
-        }
-
         if (state.rx_in_progress_) {
             (*state.rx_in_progress_)->push_back(data);
         }
     }
 
-    if (data not_eq '\r') {
+    // Don't echo back a tab character. The server interprets tabs as
+    // autocomplete requests. Nothing is sent, so there's no echo to skip.
+    if (data not_eq '\r' and data not_eq '\t') {
         if (data == 0x7f) {
             // Why would you send 0x7f but not handle it upon echo? I have no
             // idea why some terminals send a backspace character yet don't
@@ -7031,9 +7100,6 @@ static void uart_serial_isr()
             // Don't echo ctrl-D back to the terminal. Causes problems in some
             // client shells.
             REG_SIODATA8 = '!';
-        } else if (data == '\t') {
-            // Don't echo back a tab character. The server interprets tabs as
-            // autocomplete requests.
         } else {
             REG_SIODATA8 = data;
         }
@@ -7061,7 +7127,13 @@ static void uart_serial_isr()
 
 static void remote_console_start()
 {
-    ::remote_console_state.emplace();
+    {
+        SerialIrqGuard guard;
+        ::remote_console_state.emplace();
+        auto& state = *::remote_console_state;
+        state.rx_in_progress_ = allocate<ConsoleLine>("uart-rx-buffer");
+        state.rx_spare_ = allocate<ConsoleLine>("uart-rx-buffer");
+    }
 
     irqEnable(IRQ_SERIAL);
 
@@ -7092,7 +7164,7 @@ void Platform::RemoteConsole::start()
 auto Platform::RemoteConsole::peek_buffer() -> Line*
 {
     auto& state = *::remote_console_state;
-    if (state.rx_in_progress_) {
+    if (state.rx_in_progress_ and not(*state.rx_in_progress_)->empty()) {
         return &**state.rx_in_progress_;
     }
     return nullptr;
@@ -7108,15 +7180,69 @@ auto Platform::RemoteConsole::readline() -> Optional<Line>
 
     auto& state = *::remote_console_state;
 
-    if (not state.rx_full_lines_.empty()) {
-        auto ret = std::move(*state.rx_full_lines_.begin());
+    // The isr only ever empties rx_spare_, so if it's set now it stays set.
+    if (not state.rx_spare_) {
+        auto spare = allocate<ConsoleLine>("uart-rx-buffer");
+        SerialIrqGuard guard;
+        state.rx_spare_ = std::move(spare);
+    }
 
-        state.rx_full_lines_.erase(state.rx_full_lines_.begin());
+    // Declared before the guard, so that these get freed after we unmask.
+    Optional<DynamicMemory<ConsoleLine>> line;
+    Optional<DynamicMemory<ConsoleLine>> spent_tx;
 
-        return *ret;
+    {
+        SerialIrqGuard guard;
+
+        if (state.tx_msg_ and (*state.tx_msg_)->empty()) {
+            spent_tx = std::move(*state.tx_msg_);
+            state.tx_msg_.reset();
+        }
+
+        if (not state.rx_full_lines_.empty()) {
+            line = std::move(*state.rx_full_lines_.begin());
+            state.rx_full_lines_.erase(state.rx_full_lines_.begin());
+        }
+    }
+
+    if (line) {
+        return **line;
     }
     return {};
 }
+
+
+static bool uart_tx_busy(RemoteConsoleState& state)
+{
+    // TODO: add a queue for output messages! At the moment, if there's already
+    // a message being written, we'll need to drop the new one.
+    return state.tx_draining_ or
+           (state.tx_msg_ and not(*state.tx_msg_)->empty());
+}
+
+
+
+// Call with the serial irq masked. msg must be non-empty, and stored reversed,
+// as the isr sends from the back with pop_back().
+static void uart_start_tx(RemoteConsoleState& state,
+                          DynamicMemory<ConsoleLine>&& msg,
+                          bool keeps_line,
+                          Optional<DynamicMemory<ConsoleLine>>& old_msg)
+{
+    if (state.tx_msg_) {
+        old_msg = std::move(*state.tx_msg_);
+    }
+    state.tx_msg_ = std::move(msg);
+    state.tx_keeps_line_ = keeps_line;
+
+    // Place the first character in the uart shift register to kick off the
+    // send. Each send-complete interrupt then pushes out the next one.
+    const char first = *((*state.tx_msg_)->end() - 1);
+    (*state.tx_msg_)->pop_back();
+    state.tx_draining_ = (*state.tx_msg_)->empty();
+    REG_SIODATA8 = first;
+}
+
 
 
 bool Platform::RemoteConsole::printline(const char* text, const char* prompt)
@@ -7127,47 +7253,132 @@ bool Platform::RemoteConsole::printline(const char* text, const char* prompt)
 
     auto& state = *::remote_console_state;
 
-    if (state.tx_msg_ and not(*state.tx_msg_)->empty()) {
-        // TODO: add a queue for output messages! At the moment, there's already
-        // a message being written, so we'll need to ignore the input.
+    if (uart_tx_busy(state)) {
         return false;
     }
 
-    state.tx_msg_ = allocate<ConsoleLine>("uart-console-output");
+    state.prompt_.clear();
+    state.prompt_ += prompt;
 
-    Optional<char> first_char;
+    // Build the message where the isr can't see it, then publish it all at
+    // once.
+    auto msg = allocate<ConsoleLine>("uart-console-output");
+    *msg += text;
+    *msg += "\r\n";
+    *msg += prompt;
+    std::reverse(msg->begin(), msg->end());
 
-    if (*text not_eq '\0') {
-        first_char = *text;
-        ++text;
+    Optional<DynamicMemory<ConsoleLine>> old_msg;
+
+    {
+        SerialIrqGuard guard;
+        uart_start_tx(state, std::move(msg), false, old_msg);
     }
 
-    while (*text not_eq '\0') {
-        // yeah, this isn't great. We're inserting chars into our buffer in
-        // reverse order in the printline call, so that we can simply call
-        // pop_back(), which is a constant-time operation, in the more
-        // time-critical interrupt handler. Every insert() will essentially
-        // memmove what's in the buffer by one byte to the right.
-        (*state.tx_msg_)->insert((*state.tx_msg_)->begin(), *text);
-        ++text;
+    return true;
+}
+
+
+
+auto Platform::RemoteConsole::completion_request() -> Optional<CompletionText>
+{
+    if (not remote_console_state) {
+        return {};
     }
 
-    (*state.tx_msg_)->insert((*state.tx_msg_)->begin(), '\r');
-    (*state.tx_msg_)->insert((*state.tx_msg_)->begin(), '\n');
+    auto& state = *::remote_console_state;
 
-    while (*prompt not_eq '\0') {
-        (*state.tx_msg_)->insert((*state.tx_msg_)->begin(), *prompt);
-        ++prompt;
+    SerialIrqGuard guard;
+
+    if (not state.tab_pending_) {
+        return {};
+    }
+    state.tab_pending_ = false;
+
+    if (not state.rx_in_progress_) {
+        return CompletionText{};
     }
 
-    if (first_char) {
-        // Now that we're done copying the output message, place the first
-        // character in the uart shift register, to kick off the send.
-        REG_SIODATA8 = *first_char;
-    } else {
-        auto first = *((*state.tx_msg_)->end() - 1);
-        (*state.tx_msg_)->pop_back();
-        REG_SIODATA8 = first;
+    auto& line = **state.rx_in_progress_;
+    const u32 tail_max = 120;
+    u32 start = 0;
+    if (line.length() > tail_max) {
+        start = line.length() - tail_max;
+    }
+    return CompletionText(line.c_str() + start);
+}
+
+
+
+bool Platform::RemoteConsole::insert(const char* text)
+{
+    if (not remote_console_state or *text == '\0') {
+        return false;
+    }
+
+    auto& state = *::remote_console_state;
+
+    if (uart_tx_busy(state)) {
+        return false;
+    }
+
+    auto msg = allocate<ConsoleLine>("uart-console-output");
+    *msg += text;
+    std::reverse(msg->begin(), msg->end());
+
+    Optional<DynamicMemory<ConsoleLine>> old_msg;
+
+    {
+        SerialIrqGuard guard;
+        if (state.rx_in_progress_) {
+            **state.rx_in_progress_ += text;
+        }
+        uart_start_tx(state, std::move(msg), true, old_msg);
+    }
+
+    return true;
+}
+
+
+
+bool Platform::RemoteConsole::print_above(const char* text)
+{
+    if (not remote_console_state) {
+        return false;
+    }
+
+    auto& state = *::remote_console_state;
+
+    if (uart_tx_busy(state)) {
+        return false;
+    }
+
+    auto msg = allocate<ConsoleLine>("uart-console-output");
+
+    Optional<DynamicMemory<ConsoleLine>> old_msg;
+
+    {
+        SerialIrqGuard guard;
+
+        const char* typed = "";
+        if (state.rx_in_progress_) {
+            typed = (*state.rx_in_progress_)->c_str();
+        }
+
+        // The redrawn prompt and typed line must survive intact, so trim the
+        // text, not them, when it all won't fit.
+        const u32 reserve = 4 + state.prompt_.length() + PLATFORM.strlen(typed);
+
+        *msg += "\r\n";
+        while (*text not_eq '\0' and msg->remaining() > reserve) {
+            msg->push_back(*(text++));
+        }
+        *msg += "\r\n";
+        *msg += state.prompt_.c_str();
+        *msg += typed;
+
+        std::reverse(msg->begin(), msg->end());
+        uart_start_tx(state, std::move(msg), true, old_msg);
     }
 
     return true;

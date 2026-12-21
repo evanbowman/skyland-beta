@@ -1278,6 +1278,21 @@
 (end-test)
 
 
+(begin-test "apropos")
+
+(global 'apropos-test-long-prefix-alpha 'apropos-test-long-prefix-beta)
+(setq apropos-test-long-prefix-alpha 1)
+(setq apropos-test-long-prefix-beta 2)
+
+(assert-eq '("apropos-test-long-prefix-alpha")
+           (apropos "apropos-test-long-prefix-a"))
+(assert-eq 2 (length (apropos "apropos-test-long-prefix-")))
+
+(unbind 'apropos-test-long-prefix-alpha 'apropos-test-long-prefix-beta)
+
+(end-test)
+
+
 (assert-v (bound? 'begin-test))
 (assert-v (bound? 'end-test))
 

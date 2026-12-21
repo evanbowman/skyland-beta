@@ -4923,6 +4923,12 @@ std::mutex console_mutex;
 std::queue<std::string> incoming_lines;
 std::queue<std::string> outgoing_lines;
 std::atomic<bool> server_running = false;
+
+// Guarded by console_mutex.
+std::string typed_line;
+std::string current_prompt = "> ";
+bool server_echo = false;
+bool completion_requested = false;
 } // namespace
 
 // A web page can make the browser send an http request to a localhost port,
@@ -4944,16 +4950,30 @@ static bool looks_like_http(const std::string& line)
 
 
 
+namespace telnet
+{
+static const unsigned char iac = 255;
+static const unsigned char dont = 254;
+static const unsigned char do_ = 253;
+static const unsigned char will = 251;
+static const unsigned char sb = 250;
+static const unsigned char se = 240;
+static const unsigned char opt_echo = 1;
+static const unsigned char opt_sga = 3;
+} // namespace telnet
+
+
+
 static void handle_client(socket_t sock)
 {
     char buffer[1024];
-    std::string line_buffer;
     bool first_line = true;
     static const size_t max_line_length = 4096;
 
-    // Set socket timeout for recv
+    // Set socket timeout for recv. Output queued by the game only goes out
+    // between recv calls, so keep this short.
 #ifdef _WIN32
-    DWORD timeout = 500; // 500ms
+    DWORD timeout = 20;
     setsockopt(
         sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
     // Enable TCP keepalive
@@ -4966,70 +4986,186 @@ static void handle_client(socket_t sock)
 #else
     struct timeval timeout;
     timeout.tv_sec = 0;
-    timeout.tv_usec = 500000; // 500ms
+    timeout.tv_usec = 20000;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     // Enable TCP keepalive
     int keepalive = 1;
     setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
 #endif
 
-    const char* welcome = "Skyland Remote Console\n> ";
-    if (send(sock, welcome, strlen(welcome), 0) <= 0) {
+    {
+        std::lock_guard<std::mutex> lock(console_mutex);
+        typed_line.clear();
+        current_prompt = "> ";
+        server_echo = false;
+        completion_requested = false;
+    }
+
+    // Ask a telnet client to send each keystroke as it's typed and to leave
+    // the echo to us, so that Tab reaches the server. Clients that don't speak
+    // telnet ignore this and keep sending whole lines.
+    const unsigned char negotiate[] = {telnet::iac,
+                                       telnet::will,
+                                       telnet::opt_echo,
+                                       telnet::iac,
+                                       telnet::will,
+                                       telnet::opt_sga};
+    const char* welcome = "Skyland Remote Console\r\n> ";
+    if (send(sock, (const char*)negotiate, sizeof negotiate, 0) <= 0 or
+        send(sock, welcome, strlen(welcome), 0) <= 0) {
         CLOSE_SOCKET(sock);
         client_socket = INVALID_SOCKET;
         return;
     }
 
+    enum class Parse {
+        data,
+        iac,
+        option,
+        subneg,
+        subneg_iac,
+        escape,
+        escape_seq,
+    } parse = Parse::data;
+
+    unsigned char telnet_cmd = 0;
+    bool last_was_cr = false;
+
     while (server_running) {
-        // Check for output to send
-        bool has_output = false;
+        std::string output;
         {
             std::lock_guard<std::mutex> lock(console_mutex);
-            has_output = !outgoing_lines.empty();
-        }
-
-        if (has_output) {
-            std::lock_guard<std::mutex> lock(console_mutex);
             while (!outgoing_lines.empty()) {
-                std::string msg = outgoing_lines.front() + "\n> ";
+                output += outgoing_lines.front();
                 outgoing_lines.pop();
-                // Check if send fails (client disconnected)
-                if (send(sock, msg.c_str(), msg.length(), 0) <= 0) {
-                    printf("Client disconnected (send failed)\n");
-                    CLOSE_SOCKET(sock);
-                    client_socket = INVALID_SOCKET;
-                    return;
-                }
             }
         }
 
-        // Try to receive data
-        int received = recv(sock, buffer, sizeof(buffer) - 1, 0);
+        if (not output.empty() and
+            send(sock, output.c_str(), output.length(), 0) <= 0) {
+            printf("Client disconnected (send failed)\n");
+            break;
+        }
+
+        int received = recv(sock, buffer, sizeof(buffer), 0);
 
         if (received > 0) {
-            buffer[received] = '\0';
+            std::string echo;
             bool reject = false;
-            for (int i = 0; i < received; i++) {
-                if (buffer[i] == '\n' || buffer[i] == '\r') {
-                    if (!line_buffer.empty()) {
-                        if (first_line and looks_like_http(line_buffer)) {
+
+            std::unique_lock<std::mutex> lock(console_mutex);
+
+            for (int i = 0; i < received and not reject; i++) {
+                const unsigned char c = buffer[i];
+
+                switch (parse) {
+                case Parse::iac:
+                    if (c >= telnet::will and c <= telnet::dont) {
+                        telnet_cmd = c;
+                        parse = Parse::option;
+                    } else if (c == telnet::sb) {
+                        parse = Parse::subneg;
+                    } else {
+                        parse = Parse::data;
+                    }
+                    continue;
+
+                case Parse::option:
+                    if (c == telnet::opt_echo) {
+                        if (telnet_cmd == telnet::do_) {
+                            server_echo = true;
+                        } else if (telnet_cmd == telnet::dont) {
+                            server_echo = false;
+                        }
+                    }
+                    parse = Parse::data;
+                    continue;
+
+                case Parse::subneg:
+                    if (c == telnet::iac) {
+                        parse = Parse::subneg_iac;
+                    }
+                    continue;
+
+                case Parse::subneg_iac:
+                    parse = (c == telnet::se) ? Parse::data : Parse::subneg;
+                    continue;
+
+                case Parse::escape:
+                    // Arrow keys and friends. Not supported yet, so drop them
+                    // rather than letting them into the line.
+                    parse = (c == '[' or c == 'O') ? Parse::escape_seq
+                                                   : Parse::data;
+                    continue;
+
+                case Parse::escape_seq:
+                    if (c >= 0x40 and c <= 0x7e) {
+                        parse = Parse::data;
+                    }
+                    continue;
+
+                case Parse::data:
+                    break;
+                }
+
+                if (c == telnet::iac) {
+                    parse = Parse::iac;
+                    continue;
+                }
+
+                if (c == '\n' and last_was_cr) {
+                    last_was_cr = false;
+                    continue;
+                }
+                last_was_cr = (c == '\r');
+
+                if (c == '\r' or c == '\n') {
+                    if (not typed_line.empty()) {
+                        if (first_line and looks_like_http(typed_line)) {
                             reject = true;
                             break;
                         }
                         first_line = false;
-                        std::lock_guard<std::mutex> lock(console_mutex);
-                        incoming_lines.push(line_buffer);
-                        line_buffer.clear();
+                        incoming_lines.push(typed_line);
+                        typed_line.clear();
                     }
-                } else if (line_buffer.size() < max_line_length) {
-                    line_buffer += buffer[i];
+                } else if (c == 0x08 or c == 0x7f) {
+                    if (not typed_line.empty()) {
+                        typed_line.pop_back();
+                        if (server_echo) {
+                            echo += "\b \b";
+                        }
+                    }
+                } else if (c == '\t') {
+                    if (server_echo) {
+                        completion_requested = true;
+                    }
+                } else if (c == 0x1b) {
+                    parse = Parse::escape;
+                } else if (c < 0x20) {
+                    // Other control characters, including the NUL that
+                    // telnet sends after a CR.
+                } else if (typed_line.size() < max_line_length) {
+                    typed_line += c;
+                    if (server_echo) {
+                        echo += c;
+                    }
                 } else {
                     reject = true;
-                    break;
                 }
             }
+
+            // send() can block, and the game thread waits on this mutex.
+            lock.unlock();
+
             if (reject) {
                 printf("Rejected remote console client\n");
+                break;
+            }
+
+            if (not echo.empty() and
+                send(sock, echo.c_str(), echo.length(), 0) <= 0) {
+                printf("Client disconnected (send failed)\n");
                 break;
             }
         } else if (received == 0) {
@@ -5118,9 +5254,11 @@ void server_thread_main()
             // Close existing client if any
             if (client_socket != INVALID_SOCKET) {
                 CLOSE_SOCKET(client_socket);
-                if (client_thread.joinable()) {
-                    client_thread.join();
-                }
+            }
+            // Also join a client that already disconnected on its own:
+            // assigning over a joinable std::thread calls std::terminate.
+            if (client_thread.joinable()) {
+                client_thread.join();
             }
 
             client_socket = new_client;
@@ -5169,8 +5307,55 @@ auto Platform::RemoteConsole::readline() -> Optional<Line>
 bool Platform::RemoteConsole::printline(const char* text, const char* prompt)
 {
     std::lock_guard<std::mutex> lock(console_mutex);
-    outgoing_lines.push(std::string(text));
+    current_prompt = prompt;
+    std::string msg = std::string(text) + "\r\n" + prompt;
+    if (server_echo) {
+        // Keep showing whatever the user was halfway through typing.
+        msg += typed_line;
+    }
+    outgoing_lines.push(msg);
     return client_socket != INVALID_SOCKET;
+}
+
+
+auto Platform::RemoteConsole::completion_request() -> Optional<CompletionText>
+{
+    std::lock_guard<std::mutex> lock(console_mutex);
+    if (not completion_requested) {
+        return {};
+    }
+    completion_requested = false;
+
+    const size_t tail_max = 120;
+    size_t start = 0;
+    if (typed_line.size() > tail_max) {
+        start = typed_line.size() - tail_max;
+    }
+    return CompletionText(typed_line.c_str() + start);
+}
+
+
+bool Platform::RemoteConsole::insert(const char* text)
+{
+    std::lock_guard<std::mutex> lock(console_mutex);
+    if (not server_echo or client_socket == INVALID_SOCKET) {
+        return false;
+    }
+    typed_line += text;
+    outgoing_lines.push(text);
+    return true;
+}
+
+
+bool Platform::RemoteConsole::print_above(const char* text)
+{
+    std::lock_guard<std::mutex> lock(console_mutex);
+    if (not server_echo or client_socket == INVALID_SOCKET) {
+        return false;
+    }
+    outgoing_lines.push(std::string("\r\n") + text + "\r\n" + current_prompt +
+                        typed_line);
+    return true;
 }
 
 

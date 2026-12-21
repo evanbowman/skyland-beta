@@ -896,6 +896,28 @@ bool is_debug_mode();
 void apropos(const char* match, Vector<const char*>& out);
 
 
+struct Completion
+{
+    u32 prefix_start_;
+    u32 prefix_len_;
+};
+
+
+// Finds the identifier that ends just before line[cursor], and fills
+// candidates with the names that extend it.
+Optional<Completion>
+complete(const char* line, u32 cursor, Vector<const char*>& candidates);
+
+
+// The number of characters past prefix_len that every candidate shares.
+u32 common_extension(Vector<const char*>& candidates, u32 prefix_len);
+
+
+// Opening minus closing brackets, skipping strings and comments. Sets
+// open_string if the code ends partway through a string.
+int bracket_depth(const char* code, bool* open_string = nullptr);
+
+
 Value* stacktrace();
 
 

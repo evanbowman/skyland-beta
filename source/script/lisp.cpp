@@ -6680,26 +6680,28 @@ struct ConstantTabEntryHeader
 };
 
 
-void apropos(const char* match, Vector<const char*>& completion_strs)
+static void
+apropos(const char* match, u32 match_len, Vector<const char*>& completion_strs)
 {
-    StringBuffer<16> ident(match);
-
-    auto handle_completion = [&ident, &completion_strs](const char* intern) {
+    auto handle_completion = [match, match_len, &completion_strs](
+                                 const char* intern) {
         const auto intern_len = PLATFORM.strlen(intern);
-        if (intern_len <= ident.length()) {
+        if (intern_len <= match_len) {
             // I mean, there's no reason to autocomplete
             // to something shorter or the same length...
             return;
         }
 
-        for (u32 i = 0; i < ident.length() and i < intern_len; ++i) {
-            if (ident[i] not_eq intern[i]) {
+        for (u32 i = 0; i < match_len; ++i) {
+            if (match[i] not_eq intern[i]) {
                 return;
             }
         }
 
+        // A builtin's name also shows up in the intern table once it has been
+        // typed, at a different address.
         for (auto& str : completion_strs) {
-            if (str == intern) {
+            if (str == intern or str_eq(str, intern)) {
                 return;
             }
         }
@@ -6721,6 +6723,129 @@ void apropos(const char* match, Vector<const char*>& completion_strs)
             i += sizeof(ConstantTabEntryHeader) + field_size + value_size;
         }
     }
+}
+
+
+void apropos(const char* match, Vector<const char*>& completion_strs)
+{
+    apropos(match, PLATFORM.strlen(match), completion_strs);
+}
+
+
+static bool is_symbol_delimiter(char c)
+{
+    switch (c) {
+    case '[':
+    case ']':
+    case '(':
+    case ')':
+    case ' ':
+    case '\r':
+    case '\n':
+    case '\t':
+    case '\v':
+    case ';':
+    case '"':
+    case '.':
+    case '\'':
+    case '`':
+    case ',':
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+
+Optional<Completion>
+complete(const char* line, u32 cursor, Vector<const char*>& candidates)
+{
+    candidates.clear();
+
+    u32 start = cursor;
+    while (start > 0 and not is_symbol_delimiter(line[start - 1])) {
+        --start;
+    }
+
+    if (start == cursor) {
+        return {};
+    }
+
+    Completion result{start, cursor - start};
+    apropos(line + start, result.prefix_len_, candidates);
+
+    return result;
+}
+
+
+int bracket_depth(const char* code, bool* open_string)
+{
+    int depth = 0;
+    bool in_string = false;
+    bool in_comment = false;
+
+    for (; *code not_eq '\0'; ++code) {
+        const char c = *code;
+
+        if (in_comment) {
+            in_comment = not(c == '\n' or c == '\r');
+            continue;
+        }
+
+        if (in_string) {
+            // The reader has no escapes: the next quote always ends a string.
+            in_string = c not_eq '"';
+            continue;
+        }
+
+        switch (c) {
+        case '"':
+            in_string = true;
+            break;
+
+        case ';':
+            in_comment = true;
+            break;
+
+        case '(':
+        case '[':
+            ++depth;
+            break;
+
+        case ')':
+        case ']':
+            --depth;
+            break;
+        }
+    }
+
+    if (open_string) {
+        *open_string = in_string;
+    }
+
+    return depth;
+}
+
+
+u32 common_extension(Vector<const char*>& candidates, u32 prefix_len)
+{
+    if (candidates.size() == 0) {
+        return 0;
+    }
+
+    const char* first = candidates[0] + prefix_len;
+    u32 len = PLATFORM.strlen(first);
+
+    for (auto& str : candidates) {
+        u32 i = 0;
+        while (i < len and str[prefix_len + i] == first[i]) {
+            ++i;
+        }
+        len = i;
+    }
+
+    return len;
 }
 
 

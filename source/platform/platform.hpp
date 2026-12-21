@@ -918,6 +918,18 @@ public:
             while (not printline(text, prompt))
                 ;
         }
+
+        using CompletionText = StringBuffer<128>;
+
+        // Once per Tab press: the tail end of the line being typed.
+        Optional<CompletionText> completion_request();
+
+        // Appends text to the line being typed, and echoes it.
+        bool insert(const char* text);
+
+        // Prints text on its own lines, then redraws the prompt and the line
+        // being typed.
+        bool print_above(const char* text);
     };
 
 

@@ -67,7 +67,7 @@ private:
         Vector<const char*> completion_strs_;
         Buffer<Text, completion_count> completions_;
         u8 completion_cursor_ = 0;
-        u8 completion_prefix_len_ = 0;
+        u16 completion_prefix_len_ = 0;
     };
 
     DynamicMemory<Command> command_;

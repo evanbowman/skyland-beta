@@ -39,6 +39,10 @@ public:
         using Self = Boxed<Impl, Impl, 1900>;
 
         virtual void on_text(Self&, Platform::RemoteConsole::Line& line);
+
+        virtual void on_completion(const char* text)
+        {
+        }
     };
 
 
