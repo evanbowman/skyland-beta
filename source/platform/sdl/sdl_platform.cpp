@@ -1600,15 +1600,15 @@ bool is_glyph(TileDesc);
 
 void Platform::clear_layer(Layer layer)
 {
-    if (layer == Layer::map_0_ext) {
-        clear_layer(Layer::map_0);
-    } else if (layer == Layer::map_1_ext) {
-        clear_layer(Layer::map_1);
-    }
-
-    if (auto found = tile_layers_.find(layer);
-        found not_eq tile_layers_.end()) {
-        tile_layers_.erase(found);
+    // map_n and map_n_ext share one tile map on the gba.
+    if (layer == Layer::map_0 or layer == Layer::map_0_ext) {
+        tile_layers_.erase(Layer::map_0);
+        tile_layers_.erase(Layer::map_0_ext);
+    } else if (layer == Layer::map_1 or layer == Layer::map_1_ext) {
+        tile_layers_.erase(Layer::map_1);
+        tile_layers_.erase(Layer::map_1_ext);
+    } else {
+        tile_layers_.erase(layer);
     }
 }
 
@@ -1658,9 +1658,36 @@ void Platform::set_tile(Layer layer,
     }
 
     case Layer::map_0:
-    case Layer::map_1:
+    case Layer::map_1: {
+        // Mirror of the map_n_ext case above: an 8x8 write lands on one
+        // quarter of a 16x16 ext tile. Split the ext tile into 8x8 tiles, so
+        // that the other three quarters survive, as they would on the gba.
+        const auto ext = layer == Layer::map_0 ? Layer::map_0_ext
+                                               : Layer::map_1_ext;
+        auto surface = layer == Layer::map_0 ? tile0_surface : tile1_surface;
+        auto found_layer = tile_layers_.find(ext);
+        if (found_layer not_eq tile_layers_.end()) {
+            auto& ext_tiles = found_layer->second;
+            auto found = ext_tiles.find({x / 2, y / 2});
+            if (found not_eq ext_tiles.end()) {
+                auto info = found->second;
+                ext_tiles.erase(found);
+                if (surface and surface->h == 16) {
+                    auto& tiles = tile_layers_[layer];
+                    const int row = surface->w / 8;
+                    for (int q = 0; q < 4; ++q) {
+                        u16 qx = (x / 2) * 2 + (q & 1);
+                        u16 qy = (y / 2) * 2 + (q >> 1);
+                        TileDesc t =
+                            (q >> 1) * row + info.tile_desc * 2 + (q & 1);
+                        tiles[{qx, qy}] = {t, info.palette};
+                    }
+                }
+            }
+        }
         tile_layers_[layer][{x, y}] = {val, palette.value_or(0)};
         break;
+    }
 
     case Layer::background:
         tile_layers_[layer][{x % 32, y % 32}] = {val, palette.value_or(0)};
