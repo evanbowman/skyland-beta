@@ -23,31 +23,6 @@ namespace skyland
 
 
 
-bool check_faction_restriction(MetaclassIndex mti)
-{
-    auto metatable = room_metatable();
-    auto& meta = metatable.first[mti];
-
-    if ((meta->properties() & RoomProperties::human_only) and
-        APP.faction() not_eq Faction::human) {
-        return false;
-    }
-
-    if ((meta->properties() & RoomProperties::sylph_only) and
-        APP.faction() not_eq Faction::sylph) {
-        return false;
-    }
-
-    if ((meta->properties() & RoomProperties::goblin_only) and
-        APP.faction() not_eq Faction::goblin) {
-        return false;
-    }
-
-    return true;
-}
-
-
-
 Optional<Room::UpgradeList> Core::upgrade_mt_list() const
 {
     UpgradeList upgrades;

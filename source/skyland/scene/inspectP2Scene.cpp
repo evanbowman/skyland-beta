@@ -114,6 +114,12 @@ ScenePtr process_exit_condition(App::ExitCondition c);
 
 Optional<int> get_flag_appendix_page(int custom_flag_graphics)
 {
+    if (PLATFORM.network_peer().is_connected()) {
+        // The glossary doesn't poll for messages, so the connection would time
+        // out.
+        return nullopt();
+    }
+
     switch ((BuiltinFlagGraphics)custom_flag_graphics) {
     case BuiltinFlagGraphics::marauder:
         return 10;

@@ -2576,6 +2576,21 @@ void show_island(Island* island)
 
 
 
+static void write_island_flag(Island& island)
+{
+    if (auto gfx = island.custom_flag_graphics()) {
+        FlagPixels px;
+        px.load_custom(island.layer(), gfx);
+        vram_write_flag(px, island.layer());
+    } else if (&island == APP.opponent_island()) {
+        if (auto px = APP.opponent().custom_flag()) {
+            vram_write_flag(*px, island.layer());
+        }
+    }
+}
+
+
+
 void show_island_interior(Island* island)
 {
     if (script_preload_active()) {
@@ -2585,11 +2600,7 @@ void show_island_interior(Island* island)
     if (island) {
         island->render_interior();
 
-        if (auto gfx = island->custom_flag_graphics()) {
-            FlagPixels px;
-            px.load_custom(island->layer(), gfx);
-            vram_write_flag(px, island->layer());
-        }
+        write_island_flag(*island);
     }
 
     write_custom_graphics();
@@ -2606,11 +2617,7 @@ void show_island_exterior(Island* island)
     if (island) {
         island->render_exterior();
 
-        if (auto gfx = island->custom_flag_graphics()) {
-            FlagPixels px;
-            px.load_custom(island->layer(), gfx);
-            vram_write_flag(px, island->layer());
-        }
+        write_island_flag(*island);
     }
 
     write_custom_graphics();

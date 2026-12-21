@@ -325,6 +325,9 @@ void MultiplayerSettingsScene::setup_vs_game()
     add_opponent_chr(
         opponent_start_x + 1, 14, is_host ? non_host_start_id + 1 : 1);
 
+    // The opponent's flag appears once we've received it.
+    APP.player_island().show_flag(true);
+
     APP.player_island().repaint();
     APP.opponent_island()->repaint();
 }

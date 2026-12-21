@@ -1003,7 +1003,8 @@ void describe_room(Island* island,
                         return SYS_CSTR(flag_default);
                     }
                     return "";
-                } else if (island == APP.opponent_island()) {
+                } else if (island == APP.opponent_island() and
+                           not APP.opponent().custom_flag()) {
                     return SYS_CSTR(flag_alt4);
                 } else {
                     return "";

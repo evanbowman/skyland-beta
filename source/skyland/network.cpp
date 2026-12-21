@@ -97,6 +97,7 @@ void poll_messages(Listener& listener)
             HANDLE_MESSAGE(packet::ChrHealthSync)
             HANDLE_MESSAGE(packet::FireSync)
             HANDLE_MESSAGE(packet::RoomUpgraded)
+            HANDLE_MESSAGE(packet::FlagSync)
         }
 
         if (PLATFORM.network_peer().interface() ==

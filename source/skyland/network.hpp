@@ -671,6 +671,20 @@ struct FireSync
 
 
 
+// Versus mode: eight pixels of the sender's custom flag. See FlagPixels.
+struct FlagSync
+{
+    Header header_;
+    // Index into the flag's pixels, in column-major order. A multiple of eight.
+    u8 start_pixel_;
+    // Four bits per pixel, first pixel in the low bits.
+    HostInteger<u32> pixels_;
+
+    static const auto mt = Header::MessageType::flag_sync;
+};
+
+
+
 // Versus mode: a block was upgraded in place. Blocks in the way of the larger
 // block aren't listed; the receiver displaces its own copies of them.
 struct RoomUpgraded
@@ -982,6 +996,12 @@ public:
 
 
     virtual void receive(const packet::FireSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
+    virtual void receive(const packet::FlagSync& p)
     {
         unhandled_message(p.header_);
     }

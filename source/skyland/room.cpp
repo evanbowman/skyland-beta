@@ -1924,6 +1924,35 @@ void Room::amplify(bool enabled)
 
 
 
+bool check_faction_restriction(MetaclassIndex mti)
+{
+    if (APP.game_mode() == App::GameMode::multiplayer) {
+        return true;
+    }
+
+    auto metatable = room_metatable();
+    auto& meta = metatable.first[mti];
+
+    if ((meta->properties() & RoomProperties::human_only) and
+        APP.faction() not_eq Faction::human) {
+        return false;
+    }
+
+    if ((meta->properties() & RoomProperties::sylph_only) and
+        APP.faction() not_eq Faction::sylph) {
+        return false;
+    }
+
+    if ((meta->properties() & RoomProperties::goblin_only) and
+        APP.faction() not_eq Faction::goblin) {
+        return false;
+    }
+
+    return true;
+}
+
+
+
 bool is_constructible(Island* isle, MetaclassIndex mti)
 {
     auto metatable = room_metatable();
@@ -1943,21 +1972,9 @@ bool is_constructible(Island* isle, MetaclassIndex mti)
     const bool sandbox_dependencies_off =
         not SandboxLoaderModule::get_setting(3);
 
-    if (APP.game_mode() not_eq App::GameMode::sandbox) {
-        if ((meta->properties() & RoomProperties::human_only) and
-            APP.faction() not_eq Faction::human) {
-            return false;
-        }
-
-        if ((meta->properties() & RoomProperties::sylph_only) and
-            APP.faction() not_eq Faction::sylph) {
-            return false;
-        }
-
-        if ((meta->properties() & RoomProperties::goblin_only) and
-            APP.faction() not_eq Faction::goblin) {
-            return false;
-        }
+    if (APP.game_mode() not_eq App::GameMode::sandbox and
+        not check_faction_restriction(mti)) {
+        return false;
     }
 
     const auto f_count = isle->manufactory_count();

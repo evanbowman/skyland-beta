@@ -2967,6 +2967,10 @@ void Platform::overwrite_t0_tile(u16 index, const EncodedTile& t)
 
 
 
+static const PngPalette& tile1_flag_palette();
+
+
+
 void Platform::overwrite_t1_tile(u16 index, const EncodedTile& t)
 {
     if (not renderer) {
@@ -2982,6 +2986,11 @@ void Platform::overwrite_t1_tile(u16 index, const EncodedTile& t)
         error("overwrite_t1_tile: No tile1 palette loaded");
         return;
     }
+
+    // See skyland::Tile::flag_start, flag_end.
+    const bool is_flag = index >= 2 and index <= 5;
+    const PngPalette& palette =
+        is_flag ? tile1_flag_palette() : tile1_transformed_palette;
 
     // Tile1 tiles are 16x16 pixels (use all four 8x8 quadrants)
     const int tile_size = 16;
@@ -3037,11 +3046,11 @@ void Platform::overwrite_t1_tile(u16 index, const EncodedTile& t)
 
             // Look up the color in the palette
             SDL_Color color;
-            if (palette_index >= tile1_transformed_palette.count or
+            if (palette_index >= palette.count or
                 palette_index == 0) {
                 color = {0xFF, 0x00, 0xFF, 0x00};
             } else {
-                color = tile1_transformed_palette.colors[palette_index];
+                color = palette.colors[palette_index];
                 if (color.a != 0) {
                     color.a = 255;
                 }
@@ -3312,6 +3321,28 @@ static PngPalette extract_png_palette(const std::string& path)
 
 
 std::map<std::string, PngPalette> palette_cache;
+
+
+// The gba reserves a palette bank for island flags, holding the colors from the
+// "tilesheet" texture. The textures used for the opponent's island define some
+// of the colors differently.
+static const PngPalette& tile1_flag_palette()
+{
+    static const PngPalette source = extract_png_palette(
+        resource_path() + "images" + PATH_DELIMITER + "tilesheet.png");
+
+    static PngPalette result;
+    result = source;
+    for (int i = 0; i < result.count; ++i) {
+        result.colors[i] = color_to_sdl(
+            current_shader(ShaderPalette::tile1,
+                           sdl_color_to_colorconstant(source.colors[i]),
+                           current_shader_arg,
+                           i));
+    }
+    return result;
+}
+
 
 
 PngPalette load_palette(const std::string& path)
