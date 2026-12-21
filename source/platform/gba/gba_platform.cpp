@@ -6166,6 +6166,9 @@ struct MultiplayerComms
     int tx_iter_state = 0;
     TxInfo* tx_current_message = nullptr;
 
+    // Messages sent back to back. See multiplayer_tx_send().
+    int tx_run = 0;
+
     int null_bytes_written = 0;
 
     bool is_host = false;
@@ -6304,6 +6307,17 @@ static void multiplayer_rx_receive()
     if (mc.rx_current_message) {
         const auto val =
             multiplayer_is_master() ? REG_SIOMULTI1 : REG_SIOMULTI0;
+
+        // Self-alignment: the sender only starts a message at the start of one
+        // of its groups, and a message's first halfword is never zero (the
+        // header byte is nonzero). So a nonzero halfword arriving partway into
+        // a group that has been all zeroes means our group boundaries are off
+        // from the sender's (we joined mid-stream, missed an interrupt, etc.).
+        // Restart the group here. Aligned traffic can never trigger this.
+        if (val and mc.rx_current_all_zeroes and mc.rx_iter_state > 0) {
+            mc.rx_iter_state = 0;
+        }
+
         if (mc.rx_current_all_zeroes and val) {
             mc.rx_current_all_zeroes = false;
         }
@@ -6405,7 +6419,20 @@ static void multiplayer_tx_send()
             mc.tx_message_pool.free(mc.tx_current_message);
             mc.tx_message_count += 1;
         }
-        mc.tx_current_message = tx_ring_pop();
+        // The receiver can only realign on an all-zero gap (see
+        // multiplayer_rx_receive()), so guarantee one every so often during a
+        // burst. Costs nothing when the link is mostly idle, as it usually is.
+        if (mc.tx_run >= 8) {
+            mc.tx_current_message = nullptr;
+            mc.tx_run = 0;
+        } else {
+            mc.tx_current_message = tx_ring_pop();
+            if (mc.tx_current_message) {
+                ++mc.tx_run;
+            } else {
+                mc.tx_run = 0;
+            }
+        }
         mc.tx_iter_state = 0;
     }
 
@@ -6481,6 +6508,33 @@ static void multiplayer_serial_isr()
 }
 
 
+static const char* const link_hello = "lnsk07";
+static const char* const link_ack = "lnskOK";
+
+
+static bool link_handshake_is(const RxInfo* msg, const char* str)
+{
+    return __builtin_memcmp(msg->data_, str, sizeof(RxInfo::data_)) == 0;
+}
+
+
+static RxInfo* rx_ring_pop_masked()
+{
+    const auto ime = multiplayer_irq_off();
+    auto msg = rx_ring_pop();
+    multiplayer_irq_restore(ime);
+    return msg;
+}
+
+
+static void rx_free_masked(RxInfo* msg)
+{
+    const auto ime = multiplayer_irq_off();
+    multiplayer_comms.rx_message_pool.free(msg);
+    multiplayer_irq_restore(ime);
+}
+
+
 Optional<Platform::NetworkPeer::Message> Platform::NetworkPeer::poll_message()
 {
     auto& mc = multiplayer_comms;
@@ -6509,7 +6563,17 @@ Optional<Platform::NetworkPeer::Message> Platform::NetworkPeer::poll_message()
         // P.S.: Tested on actual hardware, works fine.
         return {};
     }
-    if (auto msg = rx_ring_pop()) {
+    auto msg = rx_ring_pop_masked();
+
+    // The connection handshake repeats until both sides have heard each other,
+    // so stragglers can arrive after we're connected. They're not game data.
+    while (msg and (link_handshake_is(msg, link_hello) or
+                    link_handshake_is(msg, link_ack))) {
+        rx_free_masked(msg);
+        msg = rx_ring_pop_masked();
+    }
+
+    if (msg) {
         if (UNLIKELY(mc.poller_current_message not_eq nullptr)) {
             // failure to deallocate/consume message!
             const auto ime = multiplayer_irq_off();
@@ -6547,7 +6611,7 @@ static void multiplayer_init(Time timeout)
 {
     Microseconds delta = 0;
 
-MASTER_RETRY:
+RETRY:
     ::__platform__->network_peer().disconnect();
 
     ::__platform__->sleep(5);
@@ -6579,19 +6643,22 @@ MASTER_RETRY:
         PLATFORM_EXTENSION(feed_watchdog);
     }
 
-    const char* handshake =
-        "lnsk06"; // Link cable program, skyland, 6 byte packet.
-
-    if (strlen(handshake) not_eq Platform::NetworkPeer::max_message_size) {
-        ::__platform__->network_peer().disconnect();
-        error("handshake string does not equal message size");
-        return;
-    }
-
     set_gflag(GlobalFlag::multiplayer_connected, true);
 
-    ::__platform__->network_peer().send_message(
-        {(u8*)handshake, sizeof handshake});
+    // Either console may start listening before or after the other, and the
+    // master restarts the link below when it reads garbage, so neither side can
+    // count on the other seeing any one message. Repeat a hello until we hear
+    // the other side, then repeat an ack ("I hear you"). Receiving an ack means
+    // both directions work. poll_message() filters out stragglers of both.
+    auto& peer = ::__platform__->network_peer();
+    bool heard = false;
+    Microseconds resend_timer = 0;
+
+    auto send = [&](const char* str) {
+        peer.send_message({(const u8*)str, (u32)sizeof(TxInfo::data_)});
+    };
+
+    send(link_hello);
 
     multiplayer_schedule_tx();
 
@@ -6601,50 +6668,81 @@ MASTER_RETRY:
 
     while (true) {
         PLATFORM_EXTENSION(feed_watchdog);
-        delta += ::__platform__->delta_clock().reset();
+        const auto dt = ::__platform__->delta_clock().reset();
+        delta += dt;
+        resend_timer += dt;
+
         if (delta > timeout) {
             StringBuffer<64> err =
                 "no valid handshake received within a reasonable window ";
             err += stringify(multiplayer_comms.rx_message_count);
             error(err.c_str());
-            ::__platform__->network_peer().disconnect();
+            peer.disconnect();
             return;
-        } else if (auto msg = ::__platform__->network_peer().poll_message()) {
-            for (u32 i = 0; i < sizeof handshake; ++i) {
-                if (((u8*)msg->data_)[i] not_eq handshake[i]) {
-                    if (multiplayer_is_master()) {
-                        // For the master, if none of the other GBAs are in
-                        // multi serial mode yet, the SIOCNT register will show
-                        // that all gbas are in a ready state (all of one
-                        // device). The master will, therefore, push out a
-                        // message, and receive back garbage data. So we want to
-                        // keep retrying, in order to account for the scenario
-                        // where the other device is not yet plugged in, or the
-                        // other player has not initiated their own connection.
-                        info("master retrying...");
+        }
 
-                        StringBuffer<32> temp = "got: ";
-                        for (u32 i = 0; i < sizeof handshake; ++i) {
-                            temp.push_back(((char*)msg->data_)[i]);
-                        }
-                        info(temp.c_str());
+        if (not peer.is_connected()) {
+            // The serial interrupt saw a link error and dropped the link.
+            info("link error, retrying...");
+            busy_wait(10000);
+            goto RETRY;
+        }
 
-                        // busy-wait for a bit. This is sort of necessary;
-                        // Platform::sleep() does not contribute to the
-                        // delta clock offset (by design), so if we don't
-                        // burn up some time here, we will take a _long_
-                        // time to reach the timeout interval.
-                        busy_wait(10000);
-                        goto MASTER_RETRY; // lol yikes a goto
-                    } else {
-                        ::__platform__->network_peer().disconnect();
-                        info("invalid handshake");
-                        return;
-                    }
+        if (resend_timer > milliseconds(50) and peer.send_queue_empty()) {
+            resend_timer = 0;
+            send(heard ? link_ack : link_hello);
+        }
+
+        auto msg = rx_ring_pop_masked();
+        if (not msg) {
+            continue;
+        }
+
+        const bool hello = link_handshake_is(msg, link_hello);
+        const bool ack = link_handshake_is(msg, link_ack);
+
+        if (not hello and not ack) {
+            if (multiplayer_is_master()) {
+                // For the master, if none of the other GBAs are in multi serial
+                // mode yet, the SIOCNT register will show that all gbas are in
+                // a ready state (all of one device). The master will,
+                // therefore, push out a message, and receive back garbage data.
+                // So we want to keep retrying, in order to account for the
+                // scenario where the other device is not yet plugged in, or the
+                // other player has not initiated their own connection. The
+                // other side keeps repeating its hello and realigns on its own,
+                // so restarting doesn't lose anything.
+                info("master retrying...");
+
+                StringBuffer<32> temp = "got: ";
+                for (u32 i = 0; i < sizeof(RxInfo::data_); ++i) {
+                    temp.push_back(((char*)msg->data_)[i]);
                 }
+                info(temp.c_str());
+
+                rx_free_masked(msg);
+
+                // busy-wait for a bit. This is sort of necessary;
+                // Platform::sleep() does not contribute to the delta clock
+                // offset (by design), so if we don't burn up some time here, we
+                // will take a _long_ time to reach the timeout interval.
+                busy_wait(10000);
+                goto RETRY; // lol yikes a goto
+            }
+            rx_free_masked(msg);
+            continue;
+        }
+
+        rx_free_masked(msg);
+        heard = true;
+
+        if (ack) {
+            // The other side finishes once it gets an ack from us, so send a
+            // few in case one is lost.
+            for (int i = 0; i < 3; ++i) {
+                send(link_ack);
             }
             info("validated handshake");
-            ::__platform__->network_peer().poll_consume(sizeof handshake);
             return;
         }
     }
@@ -6744,6 +6842,7 @@ void Platform::NetworkPeer::disconnect()
         mc.rx_ring_read_pos = 0;
 
         mc.tx_iter_state = 0;
+        mc.tx_run = 0;
         if (mc.tx_current_message) {
             mc.tx_message_pool.free(mc.tx_current_message);
             mc.tx_current_message = nullptr;

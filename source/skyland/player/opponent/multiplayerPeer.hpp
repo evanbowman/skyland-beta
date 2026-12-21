@@ -92,6 +92,9 @@ public:
     void receive(const network::packet::ChrHealthSync& packet) override;
 
 
+    void receive(const network::packet::FireSync& packet) override;
+
+
 private:
     void update_health_sync(Time delta);
 
@@ -100,10 +103,16 @@ private:
         // Health last reported for the room whose top-left corner is at
         // [x][y], or -1 if nothing has been reported there.
         Health rooms_[16][16];
+        // Fire grid columns last reported, bit n = row n.
+        u16 fire_cols_[16] = {};
+        // The fire grid as of the last scan that found nothing to report, so
+        // that an unchanged grid costs one memcmp per frame.
+        Bitmatrix<16, 16> fire_clean_;
         u32 room_index_ = 0;
         u32 chr_index_ = 0;
+        u8 fire_index_ = 0;
+        u8 trickle_phase_ = 0;
         Time trickle_timer_ = 0;
-        bool trickle_chr_ = false;
     };
 
     DynamicMemory<HealthSync> health_sync_;

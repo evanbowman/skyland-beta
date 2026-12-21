@@ -657,6 +657,20 @@ struct ChrHealthSync
 
 
 
+// Versus mode: the owner's fire grid for columns x_ and x_ + 1 (bit n of each
+// column is row n). The receiver replaces its prediction with it.
+struct FireSync
+{
+    Header header_;
+    u8 x_;
+    HostInteger<u16> col0_;
+    HostInteger<u16> col1_;
+
+    static const auto mt = Header::MessageType::fire_sync;
+};
+
+
+
 } // namespace packet
 
 
@@ -940,6 +954,12 @@ public:
 
 
     virtual void receive(const packet::ChrHealthSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
+    virtual void receive(const packet::FireSync& p)
     {
         unhandled_message(p.header_);
     }

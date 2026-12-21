@@ -660,6 +660,11 @@ struct MultiplayerComms
     RxInfo* poller_current_message;
 
     bool rx_current_all_zeroes;
+
+    // Messages sent back to back. See multiplayer_tx_send().
+    int tx_run;
+
+    volatile u32 transfer_count;
 } mc;
 
 
@@ -750,6 +755,14 @@ static void multiplayer_rx_receive()
     if (mc.rx_current_message) {
         const u16 val =
             multiplayer_is_master() ? REG_SIOMULTI1 : REG_SIOMULTI0;
+
+        // Self-alignment, same as the host (multiplayer_rx_receive() in
+        // gba_platform.cpp): a nonzero halfword partway into an all-zero group
+        // can only be the start of a message, so restart the group here.
+        if (val && mc.rx_current_all_zeroes && mc.rx_iter_state > 0) {
+            mc.rx_iter_state = 0;
+        }
+
         if (mc.rx_current_all_zeroes && val) {
             mc.rx_current_all_zeroes = false;
         }
@@ -768,7 +781,18 @@ static void multiplayer_tx_send()
         if (mc.tx_current_message) {
             packet_pool_free(mc.tx_current_message);
         }
-        mc.tx_current_message = tx_ring_pop();
+        // Leave an all-zero gap now and then, so that the receiver can realign.
+        if (mc.tx_run >= 8) {
+            mc.tx_current_message = NULL;
+            mc.tx_run = 0;
+        } else {
+            mc.tx_current_message = tx_ring_pop();
+            if (mc.tx_current_message) {
+                ++mc.tx_run;
+            } else {
+                mc.tx_run = 0;
+            }
+        }
         mc.tx_iter_state = 0;
     }
 
@@ -794,6 +818,8 @@ static void multiplayer_serial_isr()
     if (multiplayer_error()) {
         return;
     }
+
+    ++mc.transfer_count;
 
     multiplayer_rx_receive();
     multiplayer_schedule_tx();
@@ -970,22 +996,55 @@ static void comms_init()
         // ...
     }
 
-    const char* handshake =
-        "lnsk06"; // Link cable program, skyland, 6 byte packet.
+    // Same handshake as the host (multiplayer_init() in gba_platform.cpp):
+    // repeat a hello until we hear the host, then repeat an ack. Receiving an
+    // ack means both directions work. Resends are timed in serial transfers,
+    // roughly 2ms each.
+    static const char hello[] = "lnsk07";
+    static const char ack[] = "lnskOK";
 
-    multiplayer_send_message((u8*)handshake);
+    bool heard = false;
+
+    multiplayer_send_message((u8*)hello);
 
     multiplayer_schedule_tx();
 
+    u32 last_send = mc.transfer_count;
+
     while (1) {
-        WireMessage* msg = multiplayer_poll_message();
-        if (msg) {
-            for (u32 i = 0; i < sizeof handshake; ++i) {
-                if (((u8*)msg->data_)[i] != handshake[i]) {
-                    while (1) ; // failed handshake
-                }
+        bool tx_idle = true;
+        for (int i = 0; i < TX_RING_SIZE; ++i) {
+            if (mc.tx_ring[i]) {
+                tx_idle = false;
             }
-            multiplayer_poll_consume(6);
+        }
+
+        if (mc.transfer_count - last_send > 24 && tx_idle) {
+            last_send = mc.transfer_count;
+            multiplayer_send_message((u8*)(heard ? ack : hello));
+        }
+
+        WireMessage* msg = multiplayer_poll_message();
+        if (!msg) {
+            continue;
+        }
+
+        const bool is_hello = __builtin_memcmp(msg->data_, hello, 6) == 0;
+        const bool is_ack = __builtin_memcmp(msg->data_, ack, 6) == 0;
+
+        multiplayer_poll_consume();
+
+        if (is_hello || is_ack) {
+            heard = true;
+        }
+
+        if (is_ack) {
+            // The host finishes once it gets an ack from us. Stragglers of
+            // either string fall through to the default case of the message
+            // handler, which ignores them.
+            for (int i = 0; i < 3; ++i) {
+                multiplayer_send_message((u8*)ack);
+            }
             return;
         }
     }

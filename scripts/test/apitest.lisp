@@ -308,7 +308,7 @@
            '(mycelium dynamite dynamite-ii))
 
 (assert-eq (property-match prop-multiplayer-disabled)
-           '(fire-charge spark-cannon incinerator rocket-bomb splitter windmill balloon
+           '(spark-cannon splitter windmill balloon
              bridge crane weather-engine ice escape-beacon deflector phase-shifter bell
              tuning-crystal speaker synth visualizer statue lady-liberty fountain torch
              coconut-palm lemon-tree sunflower shrubbery banana-plant code basalt snow

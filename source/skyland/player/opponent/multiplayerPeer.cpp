@@ -11,6 +11,7 @@
 
 #include "multiplayerPeer.hpp"
 #include "skyland/alloc_entity.hpp"
+#include "skyland/minimap.hpp"
 #include "skyland/entity/drones/droneMeta.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/bulkhead.hpp"
@@ -88,7 +89,8 @@ static u8 invert_axis(u8 x_coord)
 
 
 // See network::versus_authority(). We report the health of our own rooms and
-// characters, so that the other console can correct its predictions. The link
+// characters, and our island's fire grid, so that the other console can correct
+// its predictions. The link
 // spends most of its time idle, so this costs almost nothing, but stay out of
 // the way of gameplay packets.
 void MultiplayerPeer::update_health_sync(Time delta)
@@ -115,9 +117,46 @@ void MultiplayerPeer::update_health_sync(Time delta)
         hs.rooms_[pos.x][pos.y] = room.health();
     };
 
-    auto& rooms = APP.player_island().rooms();
+    auto& isle = APP.player_island();
 
-    // Changes first, at most one per frame.
+    auto fire_column = [&](u8 x) {
+        u16 col = 0;
+        for (u8 y = 0; y < 16; ++y) {
+            if (isle.fire_position(x, y)) {
+                col |= 1 << y;
+            }
+        }
+        return col;
+    };
+
+    auto send_fire = [&](u8 x) {
+        network::packet::FireSync p;
+        p.x_ = x;
+        const auto c0 = fire_column(x);
+        const auto c1 = fire_column(x + 1);
+        p.col0_.set(c0);
+        p.col1_.set(c1);
+        network::transmit(p);
+        hs.fire_cols_[x] = c0;
+        hs.fire_cols_[x + 1] = c1;
+    };
+
+    // Changes first, at most one per frame. Fire changes are rare, and would
+    // starve behind room health in a heavy exchange, so check them first.
+    const auto& fire = isle.fire_positions();
+    if (memcmp(&fire, &hs.fire_clean_, sizeof fire)) {
+        for (u8 x = 0; x < 16; x += 2) {
+            if (fire_column(x) not_eq hs.fire_cols_[x] or
+                fire_column(x + 1) not_eq hs.fire_cols_[x + 1]) {
+                send_fire(x);
+                return;
+            }
+        }
+        hs.fire_clean_ = fire;
+    }
+
+    auto& rooms = isle.rooms();
+
     for (auto& room : rooms) {
         const auto pos = room->position();
         if (room->health() > 0 and pos.x < 16 and pos.y < 16 and
@@ -135,9 +174,16 @@ void MultiplayerPeer::update_health_sync(Time delta)
     }
     hs.trickle_timer_ = 0;
 
-    hs.trickle_chr_ = not hs.trickle_chr_;
+    const auto phase = hs.trickle_phase_;
+    hs.trickle_phase_ = (phase + 1) % 3;
 
-    if (not hs.trickle_chr_) {
+    if (phase == 2) {
+        send_fire(hs.fire_index_);
+        hs.fire_index_ = (hs.fire_index_ + 2) % 16;
+        return;
+    }
+
+    if (phase == 0) {
         if (rooms.size() == 0) {
             return;
         }
@@ -210,6 +256,47 @@ void MultiplayerPeer::receive(const network::packet::RoomHealthSync& packet)
         room->metaclass_index() == packet.metaclass_index_.get()) {
         room->__set_health(packet.health_.get());
         room->update_description();
+    }
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::FireSync& packet)
+{
+    auto isle = APP.opponent_island();
+    if (not isle or packet.x_ > 14) {
+        return;
+    }
+
+    const auto terrain = (u8)APP.player_island().terrain().size();
+
+    bool changed = false;
+
+    auto apply = [&](u8 x, u16 col) {
+        // Fire can briefly sit past the edge of the terrain (e.g. a particle
+        // lance lights the whole row), where there's no mirrored column.
+        if (x >= terrain) {
+            return;
+        }
+        const u8 lx = invert_axis(x);
+        for (u8 y = 0; y < 16; ++y) {
+            const bool burning = col & (1 << y);
+            if (burning not_eq isle->fire_position(lx, y)) {
+                if (burning) {
+                    isle->fire_create({lx, y});
+                } else {
+                    isle->fire_extinguish({lx, y});
+                }
+                changed = true;
+            }
+        }
+    };
+
+    apply(packet.x_, packet.col0_.get());
+    apply(packet.x_ + 1, packet.col1_.get());
+
+    if (changed and not APP.player_island().fire_texture()) {
+        minimap::schedule_repaint();
     }
 }
 

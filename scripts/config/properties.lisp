@@ -106,11 +106,10 @@
 (property-configure prop-salvage-disabled
                     '(mycelium dynamite dynamite-ii))
 
-;; Unsupported in multiplayer. Either because link synchronization is not
-;; implemented, or because the blocks start fires, which is too chaotic to sync
-;; across linked games.
+;; Unsupported in multiplayer, generally because link synchronization is not
+;; implemented. Spark-cannon fires on selection, which isn't transmitted.
 (property-configure prop-multiplayer-disabled
-                    '(fire-charge spark-cannon incinerator rocket-bomb splitter windmill balloon
+                    '(spark-cannon splitter windmill balloon
                       bridge crane weather-engine ice escape-beacon deflector phase-shifter bell
                       tuning-crystal speaker synth visualizer statue lady-liberty fountain torch
                       coconut-palm lemon-tree sunflower shrubbery banana-plant code basalt snow

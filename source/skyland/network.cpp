@@ -95,6 +95,18 @@ void poll_messages(Listener& listener)
             HANDLE_MESSAGE(packet::CoOpSyncEnd)
             HANDLE_MESSAGE(packet::RoomHealthSync)
             HANDLE_MESSAGE(packet::ChrHealthSync)
+            HANDLE_MESSAGE(packet::FireSync)
+        }
+
+        if (PLATFORM.network_peer().interface() ==
+            Platform::NetworkPeer::Interface::serial_cable) {
+            // Until the link cable realigns after a glitch (see
+            // multiplayer_rx_receive() in the gba platform), a frame can be
+            // misread. The link recovers on its own, so drop it and go on.
+            warning("dropped garbled message");
+            PLATFORM.network_peer().poll_consume(
+                Platform::NetworkPeer::max_message_size);
+            continue;
         }
 
         error("garbled message!?");

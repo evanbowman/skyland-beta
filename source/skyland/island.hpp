@@ -376,6 +376,18 @@ public:
 
 
     bool fire_present(const RoomCoord& coord) const;
+
+    // Unlike fire_present(), does not report false while the fire texture is
+    // still unallocated, which can last up to two seconds after ignition.
+    bool fire_position(u8 x, u8 y) const
+    {
+        return fire_.positions_.get(x, y);
+    }
+
+    const Bitmatrix<16, 16>& fire_positions() const
+    {
+        return fire_.positions_;
+    }
     void fire_extinguish(const RoomCoord& coord);
     void fire_create(const RoomCoord& coord);
 
