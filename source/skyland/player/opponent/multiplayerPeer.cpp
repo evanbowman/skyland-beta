@@ -18,6 +18,7 @@
 #include "skyland/rooms/droneBay.hpp"
 #include "skyland/rooms/tnt.hpp"
 #include "skyland/rooms/transporter.hpp"
+#include "skyland/scene/upgradePromptScene.hpp"
 #include "skyland/skyland.hpp"
 #include "version.hpp"
 
@@ -338,6 +339,59 @@ void MultiplayerPeer::receive(const network::packet::RoomConstructed& packet)
 
 
 
+void transmit_crew_targets(Island& island)
+{
+    if (not network::versus_authority()) {
+        return;
+    }
+
+    for (auto& room : island.rooms()) {
+        for (auto& chr : room->characters()) {
+            if (chr->owner() not_eq &APP.player() or not chr->alive()) {
+                continue;
+            }
+
+            auto target = chr->grid_position();
+            if (auto dest = chr->destination()) {
+                target = *dest;
+            }
+
+            network::packet::ChrSetTargetV2 packet;
+            packet.chr_id_.set(chr->id());
+            packet.near_island_ = &island not_eq &APP.player_island();
+            packet.target_x_ = target.x;
+            packet.target_y_ = target.y;
+            network::transmit(packet);
+        }
+    }
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::RoomUpgraded& packet)
+{
+    auto island = APP.opponent_island();
+    auto metac = load_metaclass(packet.metaclass_index_.get());
+
+    if (not island or not metac) {
+        return;
+    }
+
+    const int new_x = (int)invert_axis(packet.new_x_) -
+                      ((*metac)->constructed_size().x - 1);
+
+    if (not mirror_room_upgrade(*island,
+                                {invert_axis(packet.x_), packet.y_},
+                                new_x,
+                                packet.metaclass_index_.get())) {
+        warning("failed to mirror room upgrade");
+    }
+
+    transmit_crew_targets(*island);
+}
+
+
+
 void MultiplayerPeer::receive(const network::packet::RoomSalvaged& packet)
 {
     if (APP.opponent_island()) {
@@ -439,12 +493,20 @@ void MultiplayerPeer::receive(const network::packet::ChrSetTargetV2& packet)
         auto info = island->find_character_by_id(packet.chr_id_.get());
 
         if (info.first) {
+            if (info.first->grid_position() == dst_coord and
+                not info.first->has_movement_path()) {
+                return;
+            }
             auto path = find_path(
                 island, info.first, info.first->grid_position(), dst_coord);
             if (path and *path) {
                 info.first->set_movement_path(std::move(*path));
                 return;
             }
+        } else if (packet.near_island_) {
+            // The room containing the opponent's character may have been
+            // destroyed here while the message was in transit.
+            return;
         } else {
             auto str = format("chr id % not found!", packet.chr_id_.get());
             for (auto& room : island->rooms()) {

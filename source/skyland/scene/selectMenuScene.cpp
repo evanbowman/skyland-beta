@@ -441,7 +441,8 @@ void SelectMenuScene::enter(Scene& scene)
             }
         }
 
-        if (not PLATFORM.network_peer().is_connected()) {
+        if (not PLATFORM.network_peer().is_connected() or
+            network::versus_authority()) {
             auto room = island()->get_room(cursor);
 
             if (is_player_island(island()) and room) {
@@ -465,6 +466,10 @@ void SelectMenuScene::enter(Scene& scene)
                         });
                 }
             }
+        }
+
+        if (not PLATFORM.network_peer().is_connected()) {
+            auto room = island()->get_room(cursor);
 
             if (room and (room->description_visible() or
                           is_player_island(room->parent()))) {

@@ -95,6 +95,9 @@ public:
     void receive(const network::packet::FireSync& packet) override;
 
 
+    void receive(const network::packet::RoomUpgraded& packet) override;
+
+
 private:
     void update_health_sync(Time delta);
 
@@ -123,6 +126,13 @@ private:
     Time heartbeat_recv_counter_ = 0;
     u16 ping_id_ = 0;
 };
+
+
+
+// Upgrading a block may move other blocks, along with any characters inside,
+// and cancels their movement. Each console calls this after an upgrade, to
+// resend the destinations (or resting positions) of its own characters.
+void transmit_crew_targets(Island& island);
 
 
 

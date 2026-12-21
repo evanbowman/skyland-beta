@@ -671,6 +671,28 @@ struct FireSync
 
 
 
+// Versus mode: a block was upgraded in place. Blocks in the way of the larger
+// block aren't listed; the receiver displaces its own copies of them.
+struct RoomUpgraded
+{
+    Header header_;
+
+    // The room's position prior to the upgrade.
+    u8 x_ : 4;
+    u8 y_ : 4;
+
+    // Differs from x_ if the room shifted left to make space.
+    u8 new_x_ : 4;
+    u8 reserved_ : 4;
+
+    HostInteger<MetaclassIndex> metaclass_index_;
+    u8 unused_[1];
+
+    static const auto mt = Header::MessageType::room_upgraded;
+};
+
+
+
 } // namespace packet
 
 
@@ -960,6 +982,12 @@ public:
 
 
     virtual void receive(const packet::FireSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
+    virtual void receive(const packet::RoomUpgraded& p)
     {
         unhandled_message(p.header_);
     }
