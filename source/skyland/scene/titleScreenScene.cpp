@@ -205,6 +205,15 @@ static Vec2<int> spr_scale_offset()
 
 
 
+// Macrocosm isn't finished on desktop builds, so we hide it outside of
+// developer mode.
+static bool macro_hidden()
+{
+    return PLATFORM.device_name() == "PC" and not APP.is_developer_mode();
+}
+
+
+
 static void set_scroll(Layer layer, int x_scroll, int y_scroll)
 {
     auto offset = scale_offset();
@@ -934,6 +943,11 @@ ScenePtr TitleScreenScene::update(Time delta)
         state_ = State::quick_fade_in;
         menu_selection_ = 4;
         timer_ = 0;
+        if (macro_hidden()) {
+            PLATFORM.load_tile1_texture("skyland_title_4_flattened");
+            x_scroll_ = -240;
+            break;
+        }
         PLATFORM.load_tile1_texture("skyland_title_2_flattened");
         PLATFORM.load_tile0_texture("skyland_title_4_flattened");
         __draw_image(31, 0, 3, 30, 14, Layer::map_0);
@@ -1255,10 +1269,18 @@ ScenePtr TitleScreenScene::update(Time delta)
                 PLATFORM_EXTENSION(force_vsync);
                 PLATFORM.load_tile0_texture("skyland_title_3_flattened");
             } else if (menu_selection_ == 4) {
-                menu_selection_ = 2;
-                put_menu_text();
-                state_ = State::scroll_to_macro;
-                play_gust_sound();
+                if (macro_hidden()) {
+                    // Multiplayer sits in the macro screen's slot, see below.
+                    menu_selection_ = 0;
+                    put_menu_text();
+                    play_gust_sound();
+                    state_ = State::scroll_to_center;
+                } else {
+                    menu_selection_ = 2;
+                    put_menu_text();
+                    state_ = State::scroll_to_macro;
+                    play_gust_sound();
+                }
                 timer_ = 0;
             }
         }
@@ -1273,12 +1295,16 @@ ScenePtr TitleScreenScene::update(Time delta)
                 play_gust_sound();
                 timer_ = 0;
             } else if (menu_selection_ == 0) {
-                if (PLATFORM.device_name() == "PC" and
-                    not APP.is_developer_mode()) {
-                    // TODO... none of these screens to the left on the title
-                    // screen are supported by the desktop (SDL) implementation.
-                    // I need to add support for networked multiplayer and other
-                    // stuff...
+                if (macro_hidden()) {
+                    // Put the multiplayer screen where the macro screen would
+                    // be. Same tile layout, so swapping the texture suffices.
+                    menu_selection_ = 4;
+                    put_menu_text();
+                    state_ = State::scroll_macro;
+                    play_gust_sound();
+                    PLATFORM_EXTENSION(force_vsync);
+                    PLATFORM.load_tile1_texture("skyland_title_4_flattened");
+                    timer_ = 0;
                 } else {
                     menu_selection_ = 2;
                     put_menu_text();
@@ -1895,6 +1921,9 @@ void TitleScreenScene::display()
         sprite.set_texture_index(6);
 
         PLATFORM.screen().draw(sprite);
+    } else if (macro_hidden() and x_scroll_ < 0) {
+        // Multiplayer screen is one screen closer than usual.
+        pong_.display(x_scroll_ - 240);
     } else if (x_scroll_ < -240) {
         pong_.display(x_scroll_);
     }

@@ -9,7 +9,7 @@
 //	+ 481 tiles lz77 compressed
 //	Total size: 32 + 2940 = 2972
 //
-//	Time-stamp: 2024-09-18, 16:24:04
+//	Time-stamp: 2026-12-21, 10:10:11
 //	Exported by Cearn's GBA Image Transmogrifier, v0.9.2
 //	( http://www.coranac.com/projects/#grit )
 //

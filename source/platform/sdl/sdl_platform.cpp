@@ -75,6 +75,7 @@ enum class GlobalFlag {
     watchdog_disabled,
     effect_window_mode,
     iris_effect_mode,
+    map_0_1_overscroll,
     skyland_custom_mgba,
     count
 };
@@ -681,6 +682,10 @@ static const Platform::Extensions extensions{
                     tile1_translucent = true;
                 }
             }
+        },
+    .enable_map_0_1_overscroll =
+        [](bool enabled) {
+            set_gflag(GlobalFlag::map_0_1_overscroll, enabled);
         },
     .psg_play_note =
         [](Platform::Speaker::Channel channel,
@@ -6370,6 +6375,11 @@ static void draw_tile_layer(Layer layer,
     bool is_ext_layer =
         (layer == Layer::map_0_ext || layer == Layer::map_1_ext);
 
+    const bool overscroll_wrap =
+        get_gflag(GlobalFlag::map_0_1_overscroll) and
+        (layer == Layer::map_0_ext || layer == Layer::map_0 ||
+         layer == Layer::map_1_ext || layer == Layer::map_1);
+
     for (auto& [pos, tile_info] : tiles) {
         if (skip_tile_zero and tile_info.tile_desc == 0)
             continue;
@@ -6393,6 +6403,15 @@ static void draw_tile_layer(Layer layer,
             dst.y = wrap_y(tile_y * 8 - scroll.y - view_center.y);
             dst.w = 8;
             dst.h = 8;
+        }
+
+        if (overscroll_wrap) {
+            // GBA tile maps are 512px wide and wrap. Only one copy of a tile
+            // can be visible, because 512 - tile width > screen width.
+            dst.x = ((dst.x % 512) + 512) % 512;
+            if (dst.x > 512 - dst.w) {
+                dst.x -= 512;
+            }
         }
 
         // Check if this tile uses a special palette (13, 14, or 15)
@@ -6509,14 +6528,15 @@ void draw_overlay_layer(int y_offset)
         // Draw background color for glyphs
         if (is_glyph(tile_desc)) {
             ColorConstant bg_color_key;
-            bool skip = false;
+            // On the gba, if the font's backdrop pixel uses the transparent
+            // palette index, no custom background color can show through.
+            const bool skip = default_text_bg_color.a == 0;
             if ((int)tile_info.text_bg_color_ != 0) {
                 bg_color_key = tile_info.text_bg_color_;
             } else {
                 bg_color_key = (ColorConstant)((default_text_bg_color.r << 16) |
                                                (default_text_bg_color.g << 8) |
                                                default_text_bg_color.b);
-                skip = default_text_bg_color.a == 0;
             }
 
             if (not skip) {
@@ -6605,7 +6625,8 @@ void Platform::Screen::display()
                     tile0_texture_width,
                     tile0_scroll,
                     get_view());
-    if (tile0_scroll.x > 240 and tile0_scroll.x < 512) {
+    if (not get_gflag(GlobalFlag::map_0_1_overscroll) and
+        tile0_scroll.x > 240 and tile0_scroll.x < 512) {
         // Hack to account for gba scroll wrapping, in the inteval between where
         // the x coordinate of a scrolled layer wraps.
         auto scroll_tmp = tile0_scroll;
