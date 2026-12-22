@@ -4084,7 +4084,6 @@ static const AudioTrack* find_music(const char* name)
 // NOTE: Between remixing the audio track down to 8-bit 16kHz signed, generating
 // assembly output, adding the file to CMake, adding the include, and adding the
 // sound to the sounds array, it's just too tedious to keep working this way...
-#include "data/music_struttin.hpp"
 #include "data/sound_archivist.hpp"
 #include "data/sound_beep_error.hpp"
 #include "data/sound_bell.hpp"
@@ -4167,7 +4166,6 @@ static const AudioTrack sounds[] = {
     DEF_SOUND(thunder_close_1, sound_thunder_close_1),
     DEF_SOUND(pong_blip_1, sound_pong_blip1),
     DEF_SOUND(pong_blip_2, sound_pong_blip2),
-    DEF_SOUND(struttin, music_struttin),
     DEF_SOUND(creaking, sound_creaking),
     DEF_SOUND(coin, sound_coin),
     DEF_SOUND(bell, sound_bell),
