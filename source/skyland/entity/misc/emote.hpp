@@ -27,11 +27,11 @@ enum class EmoteId : u8 {
     laugh,
     rage,
     cry,
-    shock,
+    // shock,
     smug,
     white_flag,
     skull,
-    good_game,
+    // good_game,
     count,
 };
 
