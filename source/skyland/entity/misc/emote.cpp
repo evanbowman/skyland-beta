@@ -204,8 +204,10 @@ void show_emote(EmoteId id, bool near)
 void display_emotes()
 {
     for (auto& effect : APP.effects()) {
-        if (auto emote = effect->cast_emote()) {
-            emote->display();
+        if (effect->sprite().get_alpha() == Sprite::Alpha::transparent) {
+            if (auto emote = effect->cast_emote()) {
+                emote->display();
+            }
         }
     }
 }
