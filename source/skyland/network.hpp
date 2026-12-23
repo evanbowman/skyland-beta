@@ -685,6 +685,19 @@ struct FlagSync
 
 
 
+// Versus mode: the sender picked an emote. See EmoteId.
+struct EmoteSent
+{
+    Header header_;
+    u8 emote_;
+
+    u8 unused_[4];
+
+    static const auto mt = Header::MessageType::emote_sent;
+};
+
+
+
 // Versus mode: a block was upgraded in place. Blocks in the way of the larger
 // block aren't listed; the receiver displaces its own copies of them.
 struct RoomUpgraded
@@ -1002,6 +1015,12 @@ public:
 
 
     virtual void receive(const packet::FlagSync& p)
+    {
+        unhandled_message(p.header_);
+    }
+
+
+    virtual void receive(const packet::EmoteSent& p)
     {
         unhandled_message(p.header_);
     }

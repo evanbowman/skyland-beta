@@ -13,6 +13,7 @@
 #include "skyland/alloc_entity.hpp"
 #include "skyland/minimap.hpp"
 #include "skyland/entity/drones/droneMeta.hpp"
+#include "skyland/entity/misc/emote.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/bulkhead.hpp"
 #include "skyland/rooms/droneBay.hpp"
@@ -345,6 +346,15 @@ void MultiplayerPeer::receive(const network::packet::FireSync& packet)
 
     if (changed and not APP.player_island().fire_texture()) {
         minimap::schedule_repaint();
+    }
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::EmoteSent& packet)
+{
+    if (packet.emote_ < (u8)EmoteId::count) {
+        show_emote((EmoteId)packet.emote_, false);
     }
 }
 

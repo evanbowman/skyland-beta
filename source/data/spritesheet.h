@@ -9,7 +9,7 @@
 //	+ 1744 tiles Metatiled by 2x4 not compressed
 //	Total size: 32 + 55808 = 55840
 //
-//	Time-stamp: 2026-09-28, 10:36:55
+//	Time-stamp: 2026-12-22, 19:07:28
 //	Exported by Cearn's GBA Image Transmogrifier, v0.9.2
 //	( http://www.coranac.com/projects/#grit )
 //

@@ -98,6 +98,9 @@ public:
     void receive(const network::packet::FlagSync& packet) override;
 
 
+    void receive(const network::packet::EmoteSent& packet) override;
+
+
     void receive(const network::packet::RoomUpgraded& packet) override;
 
 

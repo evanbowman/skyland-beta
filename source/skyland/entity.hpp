@@ -39,6 +39,7 @@ class Room;
 class Drone;
 class OffscreenWarning;
 class DecimatorBurst;
+class Emote;
 
 
 
@@ -139,6 +140,12 @@ public:
 
 
     virtual DecimatorBurst* cast_decimator_burst()
+    {
+        return nullptr;
+    }
+
+
+    virtual Emote* cast_emote()
     {
         return nullptr;
     }
