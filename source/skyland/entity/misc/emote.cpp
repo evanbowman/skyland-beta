@@ -27,7 +27,7 @@ static const EmoteInfo emote_table[(int)EmoteId::count] = {
     {{91, 92}, "click_digital_1"},          // rage
     {{84, 85}, "click_digital_1"},          // shock
     {{95, 96}, "click_digital_1"},          // smug
-    {{84, 85}, "click_digital_1"},          // white_flag
+    {{97, 98}, "click_digital_1"},          // white_flag
     {{84, 85}, "click_digital_1"},          // skull
     {{84, 85}, "click_digital_1"},          // good_game
 };
