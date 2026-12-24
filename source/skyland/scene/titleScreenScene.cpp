@@ -653,9 +653,9 @@ ScenePtr TitleScreenScene::update(Time delta)
 
     if (menu_selection_ == 3) {
         if (state_ not_eq State::scroll_archives and
-            not PLATFORM.speaker().is_sound_playing("struttin.raw")) {
+            not PLATFORM.speaker().is_sound_playing("struttin")) {
             PLATFORM.speaker().stop_sound("creaking");
-            PLATFORM.speaker().play_sound("struttin.raw", 7);
+            PLATFORM.speaker().play_sound("struttin", 7);
         }
     } else if (not PLATFORM.speaker().is_sound_playing("creaking")) {
         PLATFORM.speaker().play_sound("creaking", 9);
