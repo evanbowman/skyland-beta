@@ -4204,63 +4204,6 @@ Microseconds Platform::Speaker::track_length(const char* name)
 }
 
 
-namespace detail
-{
-template <std::size_t... Is> struct seq
-{
-};
-template <std::size_t N, std::size_t... Is>
-struct gen_seq : gen_seq<N - 1, N - 1, Is...>
-{
-};
-template <std::size_t... Is> struct gen_seq<0, Is...> : seq<Is...>
-{
-};
-
-
-template <class Generator, std::size_t... Is>
-constexpr auto generate_array_helper(Generator g, seq<Is...>)
-    -> std::array<decltype(g(std::size_t{}, sizeof...(Is))), sizeof...(Is)>
-{
-    return {{g(Is, sizeof...(Is))...}};
-}
-
-template <std::size_t tcount, class Generator>
-constexpr auto generate_array(Generator g)
-    -> decltype(generate_array_helper(g, gen_seq<tcount>{}))
-{
-    return generate_array_helper(g, gen_seq<tcount>{});
-}
-} // namespace detail
-
-
-constexpr auto make_volume_lut(float scale)
-{
-    return detail::generate_array<256>(
-        [scale](std::size_t curr, std::size_t total) -> s8 {
-            const auto real = (s8)((u8)curr);
-            return real * scale;
-        });
-}
-
-
-// Each table entry contains the whole number space of a signed 8-bit value,
-// scaled by a fraction.
-static constexpr std::array<VolumeScaleLUT, 20> volume_scale_LUTs = {
-    {{make_volume_lut(0.05f)}, {make_volume_lut(0.10f)},
-     {make_volume_lut(0.15f)}, {make_volume_lut(0.20f)},
-     {make_volume_lut(0.25f)}, {make_volume_lut(0.30f)},
-     {make_volume_lut(0.35f)}, {make_volume_lut(0.40f)},
-     {make_volume_lut(0.45f)}, {make_volume_lut(0.50f)},
-     {make_volume_lut(0.55f)}, {make_volume_lut(0.60f)},
-     {make_volume_lut(0.65f)}, {make_volume_lut(0.70f)},
-     {make_volume_lut(0.75f)}, {make_volume_lut(0.80f)},
-     {make_volume_lut(0.85f)}, {make_volume_lut(0.90f)},
-     {make_volume_lut(0.95f)}, {make_volume_lut(1.0f)}},
-};
-
-
-
 EWRAM_DATA Optional<filesystem::DirectoryCache> sounds_dir;
 
 
@@ -4778,8 +4721,18 @@ int gc_glyphs()
 
 
 
-static const VolumeScaleLUT* music_volume_lut = &volume_scale_LUTs[19];
-static const VolumeScaleLUT* sound_volume_lut = &volume_scale_LUTs[19];
+static const int volume_levels = 20;
+
+
+// Fixed point, 256 is full volume.
+static constexpr int volume_scale(int volume)
+{
+    return ((volume + 1) * 256) / volume_levels;
+}
+
+
+static int music_volume_scale = volume_scale(volume_levels - 1);
+static int sound_volume_scale = volume_scale(volume_levels - 1);
 
 
 struct SoundMixerCallback
@@ -4799,308 +4752,228 @@ struct SoundMixerCallback
 SOUND_MIXER_CALLBACK(audio_update_fast, 2);
 
 
-static void audio_update_music_volume_isr()
+// Selects every other sample in a word, leaving headroom to add several sounds
+// together before masking.
+static const u32 sample_lanes = 0x00ff00ff;
+
+
+
+// Advance music forward by N words, returning the words to read.
+template <int N> static inline const u32* music_forward()
 {
-    alignas(4) AudioSample mixing_buffer[4];
-
-    // NOTE: audio tracks in ROM should therefore have four byte alignment!
-    *((u32*)mixing_buffer) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos++];
-
-    if (UNLIKELY(snd_ctx.music_track_pos > snd_ctx.music_track_length)) {
-        snd_ctx.music_track_pos = 0;
+    auto pos = snd_ctx.music_track_pos;
+    if (UNLIKELY(pos + N > snd_ctx.music_track_length)) {
+        pos = 0;
     }
+    snd_ctx.music_track_pos = pos + N;
+    return (const u32*)snd_ctx.music_track + pos;
+}
 
-    for (AudioSample& s : mixing_buffer) {
-        s = (*music_volume_lut)[s];
+
+
+// Step music back by N words, returning the start of the span stepped over.
+template <int N> static inline const u32* music_backward()
+{
+    auto pos = snd_ctx.music_track_pos;
+    if (UNLIKELY(pos < N or pos > snd_ctx.music_track_length)) {
+        pos = snd_ctx.music_track_length;
     }
+    pos -= N;
+    snd_ctx.music_track_pos = pos;
+    return (const u32*)snd_ctx.music_track + pos;
+}
 
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
 
-        auto pos = it->position_;
-        it->position_ += 4;
 
-        if (UNLIKELY(it->position_ >= it->length_)) {
+template <int Bytes, typename F> static inline void sounds_forward(F&& mix)
+{
+    auto it = snd_ctx.active_sounds.begin();
+    while (it not_eq snd_ctx.active_sounds.end()) {
+        const int pos = it->position_;
+        it->position_ = pos + Bytes;
+        if (UNLIKELY(pos + Bytes >= it->length_)) {
+            if (not completed_sounds_lock) {
+                completed_sounds_buffer.push_back(it->name_);
+            }
             it = snd_ctx.active_sounds.erase(it);
         } else {
-            auto buf = mixing_buffer;
-            *(buf++) += (*sound_volume_lut)[(u8)it->data_[pos++]];
-            *(buf++) += (*sound_volume_lut)[(u8)it->data_[pos++]];
-            *(buf++) += (*sound_volume_lut)[(u8)it->data_[pos++]];
-            *(buf++) += (*sound_volume_lut)[(u8)it->data_[pos]];
+            mix((const u32*)(it->data_ + pos));
             ++it;
         }
     }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
 }
-SOUND_MIXER_CALLBACK(audio_update_music_volume, 1);
+
+
+
+template <int Bytes, typename F> static inline void sounds_backward(F&& mix)
+{
+    auto it = snd_ctx.active_sounds.begin();
+    while (it not_eq snd_ctx.active_sounds.end()) {
+        int pos = it->position_;
+        if (UNLIKELY(pos == 0)) {
+            // Newly started: play from the end. Keep the position word aligned.
+            pos = it->length_ & ~3;
+        }
+        pos -= Bytes;
+        if (UNLIKELY(pos <= 0)) {
+            it = snd_ctx.active_sounds.erase(it);
+        } else {
+            it->position_ = pos;
+            mix((const u32*)(it->data_ + pos));
+            ++it;
+        }
+    }
+}
+
+
+
+// Mixes every other sample from four words.
+static void audio_update_doublespeed_isr()
+{
+    auto m = music_forward<4>();
+    u32 a = m[0] & sample_lanes;
+    u32 b = m[1] & sample_lanes;
+    u32 c = m[2] & sample_lanes;
+    u32 d = m[3] & sample_lanes;
+    sounds_forward<16>([&](const u32* s) {
+        a += s[0] & sample_lanes;
+        b += s[1] & sample_lanes;
+        c += s[2] & sample_lanes;
+        d += s[3] & sample_lanes;
+    });
+    auto pack = [](u32 lo, u32 hi) {
+        lo &= sample_lanes;
+        hi &= sample_lanes;
+        lo |= lo >> 8;
+        hi |= hi >> 8;
+        return (lo & 0xffff) | (hi << 16);
+    };
+    REG_SGFIFOA = pack(a, b);
+    REG_SGFIFOA = pack(c, d);
+}
+SOUND_MIXER_CALLBACK(audio_update_doublespeed, 2);
+
+
+
+// As above, with the samples in reverse order.
+static void audio_update_rewind_music_isr()
+{
+    auto m = music_backward<4>();
+    u32 a = m[0] & sample_lanes;
+    u32 b = m[1] & sample_lanes;
+    u32 c = m[2] & sample_lanes;
+    u32 d = m[3] & sample_lanes;
+    sounds_backward<16>([&](const u32* s) {
+        a += s[0] & sample_lanes;
+        b += s[1] & sample_lanes;
+        c += s[2] & sample_lanes;
+        d += s[3] & sample_lanes;
+    });
+    auto pack = [](u32 first, u32 second) {
+        first &= sample_lanes;
+        second &= sample_lanes;
+        first = (first >> 16) | (first << 8);
+        second = (second >> 16) | (second << 8);
+        return (first & 0xffff) | (second << 16);
+    };
+    REG_SGFIFOA = pack(d, c);
+    REG_SGFIFOA = pack(b, a);
+}
+SOUND_MIXER_CALLBACK(audio_update_rewind_music, 2);
+
+
+
+// One sample from every Stride bytes, newest first.
+template <int Stride> static inline void rewind_sparse()
+{
+    auto m = (const u8*)music_backward<Stride * 8 / 4>();
+    u32 e0 = m[7 * Stride] | (m[5 * Stride] << 16);
+    u32 o0 = m[6 * Stride] | (m[4 * Stride] << 16);
+    u32 e1 = m[3 * Stride] | (m[1 * Stride] << 16);
+    u32 o1 = m[2 * Stride] | (m[0 * Stride] << 16);
+    sounds_backward<Stride * 8>([&](const u32* w) {
+        auto s = (const u8*)w;
+        e0 += s[7 * Stride] | (s[5 * Stride] << 16);
+        o0 += s[6 * Stride] | (s[4 * Stride] << 16);
+        e1 += s[3 * Stride] | (s[1 * Stride] << 16);
+        o1 += s[2 * Stride] | (s[0 * Stride] << 16);
+    });
+    REG_SGFIFOA = (e0 & sample_lanes) | ((o0 & sample_lanes) << 8);
+    REG_SGFIFOA = (e1 & sample_lanes) | ((o1 & sample_lanes) << 8);
+}
+static void audio_update_rewind4x_music_isr()
+{
+    rewind_sparse<4>();
+}
+SOUND_MIXER_CALLBACK(audio_update_rewind4x_music, 2);
+static void audio_update_rewind8x_music_isr()
+{
+    rewind_sparse<8>();
+}
+SOUND_MIXER_CALLBACK(audio_update_rewind8x_music, 2);
 
 
 
 static void audio_update_slow_rewind_music_isr()
 {
-    alignas(4) AudioSample mixing_buffer[4];
-
-    *((u32*)mixing_buffer) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos];
-
-    std::swap(mixing_buffer[0], mixing_buffer[3]);
-    std::swap(mixing_buffer[1], mixing_buffer[2]);
-
-    snd_ctx.music_track_pos -= 1;
-    if (snd_ctx.music_track_pos < 1) {
-        snd_ctx.music_track_pos = snd_ctx.music_track_length;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ == 0)) {
-            it->position_ = it->length_ - 1;
-            ++it;
-        } else if (UNLIKELY(it->position_ - 4 <= 0)) {
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[3 - i] += (u8)it->data_[it->position_];
-                it->position_ -= 1;
-            }
-            ++it;
-        }
-    }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
+    auto m = music_backward<2>();
+    u32 a = m[0], b = m[1];
+    sounds_backward<8>([&](const u32* s) {
+        a = mix_samples(a, s[0]);
+        b = mix_samples(b, s[1]);
+    });
+    auto reverse = [](u32 v) {
+        v = ((v & sample_lanes) << 8) | ((v >> 8) & sample_lanes);
+        return (v << 16) | (v >> 16);
+    };
+    REG_SGFIFOA = reverse(b);
+    REG_SGFIFOA = reverse(a);
 }
-SOUND_MIXER_CALLBACK(audio_update_slow_rewind_music, 1);
-
-
-
-static void audio_update_rewind_music_isr()
-{
-    alignas(4) AudioSample mixing_buffer[4];
-    alignas(4) AudioSample mixing_buffer2[4];
-
-    *((u32*)mixing_buffer) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos - 2];
-
-    *((u32*)mixing_buffer2) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos - 1];
-
-    // NOTE: we're dropping half of the samples and putting the other half into
-    // the ouptut buffer in reverse order, to rewind the music at 2x speed. But
-    // of course, we can't just drop the first half of the samples and keep the
-    // second half, we drop every other note. mixing_buffer[2] happens to be in
-    // the correct position already.
-    mixing_buffer[3] = mixing_buffer[0];
-    mixing_buffer[0] = mixing_buffer2[2];
-    mixing_buffer[1] = mixing_buffer2[0];
-
-    snd_ctx.music_track_pos -= 2;
-    if (snd_ctx.music_track_pos < 2) {
-        snd_ctx.music_track_pos = snd_ctx.music_track_length;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ == 0)) {
-            it->position_ = it->length_ - 1;
-            ++it;
-        } else if (UNLIKELY(it->position_ - 8 <= 0)) {
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[3 - i] += (u8)it->data_[it->position_];
-                it->position_ -= 2;
-            }
-            ++it;
-        }
-    }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
-}
-SOUND_MIXER_CALLBACK(audio_update_rewind_music, 1);
-
-
-
-static void audio_update_rewind4x_music_isr()
-{
-    alignas(4) AudioSample mixing_buffer[4];
-
-    // Four-times rewind speed. Pick the first byte of the prior four words.
-    mixing_buffer[0] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos--);
-    mixing_buffer[1] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos--);
-    mixing_buffer[2] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos--);
-    mixing_buffer[3] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos--);
-
-    if (snd_ctx.music_track_pos < 4) {
-        snd_ctx.music_track_pos = snd_ctx.music_track_length;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ == 0)) {
-            it->position_ = it->length_ - 1;
-            ++it;
-        } else if (UNLIKELY(it->position_ - 16 <= 0)) {
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[3 - i] += (s8)it->data_[it->position_];
-                it->position_ -= 4;
-            }
-            ++it;
-        }
-    }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
-}
-SOUND_MIXER_CALLBACK(audio_update_rewind4x_music, 1);
-
-
-
-static void audio_update_rewind8x_music_isr()
-{
-    alignas(4) AudioSample mixing_buffer[4];
-
-    // Four-times rewind speed. Pick the first byte of the prior four words.
-    mixing_buffer[0] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos);
-    snd_ctx.music_track_pos -= 2;
-    mixing_buffer[1] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos);
-    snd_ctx.music_track_pos -= 2;
-    mixing_buffer[2] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos);
-    snd_ctx.music_track_pos -= 2;
-    mixing_buffer[3] =
-        *(s8*)(((u32*)(snd_ctx.music_track)) + snd_ctx.music_track_pos);
-    snd_ctx.music_track_pos -= 2;
-
-    if (snd_ctx.music_track_pos < 8) {
-        snd_ctx.music_track_pos = snd_ctx.music_track_length;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ == 0)) {
-            it->position_ = it->length_ - 1;
-            ++it;
-        } else if (UNLIKELY(it->position_ - 32 <= 0)) {
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[3 - i] += (s8)it->data_[it->position_];
-                it->position_ -= 8;
-            }
-            ++it;
-        }
-    }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
-}
-SOUND_MIXER_CALLBACK(audio_update_rewind8x_music, 1);
-
-
-
-static void audio_update_doublespeed_isr()
-{
-    alignas(4) AudioSample mixing_buffer[4];
-    alignas(4) AudioSample mixing_buffer2[4];
-
-    *((u32*)mixing_buffer) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos - 2];
-
-    *((u32*)mixing_buffer2) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos - 1];
-
-    mixing_buffer[1] = mixing_buffer[2];
-    mixing_buffer[2] = mixing_buffer2[0];
-    mixing_buffer[3] = mixing_buffer2[2];
-
-
-    snd_ctx.music_track_pos += 2;
-
-    if (UNLIKELY(snd_ctx.music_track_pos > snd_ctx.music_track_length + 2)) {
-        snd_ctx.music_track_pos = 0;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ + 8 >= it->length_)) {
-            if (not completed_sounds_lock) {
-                completed_sounds_buffer.push_back(it->name_);
-            }
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[i] += (u8)it->data_[it->position_];
-                it->position_ += 2;
-            }
-            ++it;
-        }
-    }
-
-    REG_SGFIFOA = *((u32*)mixing_buffer);
-}
-SOUND_MIXER_CALLBACK(audio_update_doublespeed, 1);
+SOUND_MIXER_CALLBACK(audio_update_slow_rewind_music, 2);
 
 
 
 static void audio_update_halfspeed_isr()
 {
-    // NOTE: rather than change the logic for indices into the music track, I
-    // just exploit the unused depth of the sound fifo and run the isr half the
-    // time.
-    alignas(4) AudioSample mixing_buffer[4];
-
-    // NOTE: audio tracks in ROM should therefore have four byte alignment!
-    *((u32*)mixing_buffer) =
-        ((u32*)(snd_ctx.music_track))[snd_ctx.music_track_pos++];
-
-    if (UNLIKELY(snd_ctx.music_track_pos > snd_ctx.music_track_length)) {
-        snd_ctx.music_track_pos = 0;
-    }
-
-    for (auto it = snd_ctx.active_sounds.begin();
-         it not_eq snd_ctx.active_sounds.end();) {
-        if (UNLIKELY(it->position_ + 4 >= it->length_)) {
-            if (not completed_sounds_lock) {
-                completed_sounds_buffer.push_back(it->name_);
-            }
-            it = snd_ctx.active_sounds.erase(it);
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                mixing_buffer[i] += (u8)it->data_[it->position_];
-                ++it->position_;
-            }
-            ++it;
-        }
-    }
-
-    alignas(4) AudioSample mixing_buffer_out_1[4];
-    alignas(4) AudioSample mixing_buffer_out_2[4];
-
-    mixing_buffer_out_1[0] = mixing_buffer[0];
-    mixing_buffer_out_1[1] = mixing_buffer[0];
-
-    mixing_buffer_out_1[2] = mixing_buffer[1];
-    mixing_buffer_out_1[3] = mixing_buffer[1];
-
-    mixing_buffer_out_2[0] = mixing_buffer[2];
-    mixing_buffer_out_2[1] = mixing_buffer[2];
-
-    mixing_buffer_out_2[2] = mixing_buffer[3];
-    mixing_buffer_out_2[3] = mixing_buffer[3];
-
-    REG_SGFIFOA = *((u32*)mixing_buffer_out_1);
-    REG_SGFIFOA = *((u32*)mixing_buffer_out_2);
+    u32 a = *music_forward<1>();
+    sounds_forward<4>([&](const u32* s) { a = mix_samples(a, *s); });
+    auto stretch = [](u32 v) {
+        v = (v | (v << 8)) & sample_lanes;
+        return v | (v << 8);
+    };
+    REG_SGFIFOA = stretch(a & 0xffff);
+    REG_SGFIFOA = stretch(a >> 16);
 }
 SOUND_MIXER_CALLBACK(audio_update_halfspeed, 2);
+
+
+
+static void audio_update_music_volume_isr()
+{
+    // Samples are offset to unsigned so that one multiply scales two of them.
+    // bias undoes the offset.
+    auto scale = [](u32 v, u32 k) {
+        v ^= 0x80808080;
+        const u32 even = (v & sample_lanes) * k;
+        const u32 odd = ((v >> 8) & sample_lanes) * k;
+        return ((even >> 8) & sample_lanes) | (odd & ~sample_lanes);
+    };
+    auto m = music_forward<2>();
+    const u32 mk = music_volume_scale, sk = sound_volume_scale;
+    u32 a = scale(m[0], mk), b = scale(m[1], mk);
+    u32 bias = mk >> 1;
+    sounds_forward<8>([&](const u32* s) {
+        a = mix_samples(a, scale(s[0], sk));
+        b = mix_samples(b, scale(s[1], sk));
+        bias += sk >> 1;
+    });
+    bias = (u8)-bias;
+    bias |= bias << 8;
+    bias |= bias << 16;
+    REG_SGFIFOA = mix_samples(a, bias);
+    REG_SGFIFOA = mix_samples(b, bias);
+}
+SOUND_MIXER_CALLBACK(audio_update_music_volume, 2);
 
 
 
@@ -5129,6 +5002,10 @@ static void audio_update_swap_isr()
 
 static void audio_update_swap(const SoundMixerCallback& cb)
 {
+    if (audio_update_current_isr == cb.isr_) {
+        return;
+    }
+
     audio_update_swapflag = false;
 
     audio_update_new_freq = cb.output_words_per_callback_;
@@ -5194,11 +5071,11 @@ void Platform::Speaker::set_music_speed(MusicSpeed speed)
 
 void Platform::Speaker::set_music_volume(u8 volume)
 {
-    if (volume >= volume_scale_LUTs.size()) {
+    if (volume >= volume_levels) {
         return;
     }
 
-    if (volume == volume_scale_LUTs.size() - 1) {
+    if (volume == volume_levels - 1) {
         // Ok, so... I'm aware that the platform header would appear to support
         // changing sound effect volume without modifying music volume. Maybe
         // I'll fix it sometime... but for now, sound volume may only be
@@ -5215,7 +5092,7 @@ void Platform::Speaker::set_music_volume(u8 volume)
         // unless I actually need the behavior for implementing features.
         audio_update_swap(audio_update_fast_cb);
     } else {
-        music_volume_lut = &volume_scale_LUTs[volume];
+        music_volume_scale = volume_scale(volume);
         audio_update_swap(audio_update_music_volume_cb);
     }
 }
@@ -5224,11 +5101,11 @@ void Platform::Speaker::set_music_volume(u8 volume)
 
 void Platform::Speaker::set_sounds_volume(u8 volume)
 {
-    if (volume >= volume_scale_LUTs.size()) {
+    if (volume >= volume_levels) {
         return;
     }
 
-    sound_volume_lut = &volume_scale_LUTs[volume];
+    sound_volume_scale = volume_scale(volume);
 }
 
 

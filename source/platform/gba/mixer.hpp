@@ -25,6 +25,15 @@ extern SoundContext snd_ctx;
 
 
 
+// Adds four packed 8-bit samples, without carrying between lanes.
+static inline u32 mix_samples(u32 a, u32 b)
+{
+    const u32 mask = 0x7f7f7f7f;
+    return ((a & mask) + (b & mask)) ^ ((a ^ b) & ~mask);
+}
+
+
+
 AudioBuffer* audio_mix();
 
 

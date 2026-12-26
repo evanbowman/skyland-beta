@@ -16,9 +16,6 @@
 #include "string.hpp"
 
 
-using VolumeScaleLUT = std::array<s8, 256>;
-
-
 using AudioSample = s8;
 
 
