@@ -320,6 +320,8 @@
   (assert-eq "り" (get str 1))
   (assert-eq "ざ" (get str 7)))
 
+(assert-eq (get "abc" 1) "b")
+
 (setq temp (lisp-mem-string-storage))
 "abc123"
 ;; After allocating the above string, internal string memory should have

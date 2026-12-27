@@ -1948,6 +1948,7 @@ Value* make_string(const char* string)
         auto val = alloc_value();
         val->hdr_.type_ = Value::Type::string;
         val->string().hdr_.mode_bits_ = String::small_string;
+        val->string().len_ = len;
 
         memset(val->string().data_.small_string_.data_, 0, 4);
         memcpy(val->string().data_.small_string_.data_, string, len);
