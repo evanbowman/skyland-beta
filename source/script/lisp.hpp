@@ -1334,7 +1334,7 @@ void safecall(Value* fn, u8 argc);
         .arg1_type_ = lisp::ValueHeader::Type::TP1,                            \
         .arg2_type_ = lisp::ValueHeader::Type::nil,                            \
         .arg3_type_ = lisp::ValueHeader::Type::nil,                            \
-        .ret_type_ = lisp::ValueHeader::Type::nil,                             \
+        .ret_type_ = lisp::ValueHeader::Type::RET,                             \
     })
 
 #define SIG3(RET, TP0, TP1, TP2)                                               \

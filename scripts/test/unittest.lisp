@@ -1342,6 +1342,39 @@
 (assert-lint-error '(let ((x 1) (y x)) y))
 (assert-lint-ok '(let* ((x 1) (y x)) y))
 
+;; Return types of two-argument builtins.
+(assert-eq '(pair ? ?) (slice (signature cons) 0 3))
+(assert-lint-error '(abs (cons 1 2)))
+(assert-lint-error '(abs (split "a,b" ",")))
+(assert-lint-ok '(abs (mod 5 2)))
+;; ...but any call may return an error.
+(assert-lint-ok '(error-info (map car '(1))))
+
+;; A local function isn't checked against the builtin that it shadows.
+(assert-lint-ok '(let ((cons (lambda (a) a))) (cons 1)))
+(assert-lint-ok '(let ((abs (lambda (a) a))) (abs "x")))
+(assert-lint-ok '(let ((string (lambda (a) 5))) (abs (string 1))))
+(assert-lint-error '(cons 1))
+
+(assert-lint-error '(lambda () `(a ,(lint-test-undefined 1))))
+(assert-lint-error '(lambda () `(a (b ,@(lint-test-undefined 1)))))
+(assert-lint-error '`(a ,lint-test-undefined))
+(assert-lint-ok '(lambda (x) `(lint-test-undefined (b ,(car x)) ,@(cdr x))))
+
+(assert-lint-error '(lambda ((a . itn)) a))
+(assert-lint-error '(lambda ((a . 5)) a))
+(assert-lint-error '(lambda ((a)) a))
+(assert-lint-error '(lambda (a . int) a))
+(assert-lint-error '(lambda (a . a) a))
+(assert-lint-ok '(lambda ((a . int) (b . rational) . r) (list a b r)))
+
+(assert-lint-ok '(progn (global 'lint-test-a 'lint-test-b) (setq lint-test-b 1)))
+(assert-lint-error '(progn (global 'lint-test-a) (setq lint-test-b 1)))
+
+;; The head of a list in a symbol parameter isn't necessarily a symbol.
+(assert-lint-ok '(bound? ((lambda () 'x))))
+(assert-lint-error '(bound? "x"))
+
 (unbind 'assert-lint-ok 'assert-lint-error)
 
 (end-test)
