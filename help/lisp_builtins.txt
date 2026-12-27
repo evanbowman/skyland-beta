@@ -88,6 +88,13 @@ o──────────────────────────�
  Return the second element
  of a pair.
 
+ Note: For a list, this is
+ the rest of the list, and
+ not the second item! i.e.:
+ (second '(1 2 3)) -> (2 3)
+ Use cadr for the second item
+ of a list.
+
 
 o────────────────────────────o
 
@@ -170,6 +177,11 @@ o──────────────────────────�
  return index. Otherwise,
  return nil.
 
+ Note: The index of the first
+ element is zero, and zero is
+ false! Do not use find as a
+ condition, use contains.
+
 
 o────────────────────────────o
 
@@ -178,20 +190,6 @@ o──────────────────────────�
  Condense nested lists into
  one flat list.
 
-
-o────────────────────────────o
-
- (gen callback count)
-
- Generate a list of count
- elements, by invoking
- callback count times, while
- passing the number of prior
- invocations to callback.
-
- e.g.:
- (gen (lambda (* $0 2)) 5)
- -> '(0 2 4 6 8)
 
 o────────────────────────────o
 
@@ -267,11 +265,12 @@ o──────────────────────────�
 
 o────────────────────────────o
 
- (push var-sym value)
+ (push var value)
 
  Overwrite a list variable
- specified by var-sym with a
- new list containing value.
+ with a new list, with value
+ added to the front. push is
+ a macro, do not quote var.
 
 
 o────────────────────────────o
@@ -280,7 +279,9 @@ o──────────────────────────�
 
  Push to a list variable,
  organizing the list as an
- unordered set.
+ unordered set. push-set is a
+ function, so var-sym must be
+ a quoted symbol.
 
 
 o────────────────────────────o
@@ -338,8 +339,12 @@ o──────────────────────────�
 
  (union l1 l2)
 
- Return the union of two
- lists.
+ Return a list of elements
+ found in both l1 and l2,
+ without duplicates.
+
+ Note: Despite the name, this
+ is a set intersection!
 
 
 
@@ -356,7 +361,8 @@ o──────────────────────────�
  (abs n)
 
  Return absolute value of
- integer n.
+ integer or ratio n. Does not
+ support floats.
 
 
 o────────────────────────────o
@@ -382,6 +388,16 @@ o──────────────────────────�
  Convert v to an integer, if
  possible. v must be a string,
  float, ratio, or integer.
+
+ Floats and ratios round
+ toward zero.
+
+ Strings may contain only
+ decimal digits, with an
+ optional leading minus sign.
+ Anything else, or a number
+ that does not fit in 32 bits,
+ returns an error.
 
 
 o────────────────────────────o
@@ -420,6 +436,8 @@ o──────────────────────────�
  Standard operators.
 
  Note: + and * are variadic.
+ The others do not accept
+ more than two arguments.
 
  Note: (-) called with one
  argument flips a number's
@@ -593,6 +611,12 @@ o──────────────────────────�
  symbol. Return a false value
  otherwise.
 
+ Note: Only checks globals,
+ not let bindings or function
+ arguments. A builtin
+ function may be reported as
+ unbound until its first use.
+
 
 o────────────────────────────o
 
@@ -633,7 +657,6 @@ o──────────────────────────�
  (lambda? v)
  (error? v)
  (symbol? v)
- (userdata? v)
  (string? v)
  (odd? v)
  (list? v)
@@ -1011,7 +1034,9 @@ o──────────────────────────�
 
  Return true if all
  expressions evaluate to
- true. Stop checking
+ true. Returns true itself,
+ and not the value of the
+ last expression. Stop checking
  expressions if any expression
  evaluates to false.
 
@@ -1021,7 +1046,11 @@ o──────────────────────────�
  (or expressions...)
 
  Return true if one expression
- evaluates to true. Stop
+ evaluates to true. Returns
+ true itself, and not the
+ value of the expression, so
+ (or x default) will not give
+ you x. Stop
  checking expressions if any
  expression evaluates to true.
 
@@ -1082,14 +1111,6 @@ o──────────────────────────�
 
 o────────────────────────────o
 
- (userdata-tag userdata)
-
- Return the tag associated
- with a userdata.
-
-
-o────────────────────────────o
-
  (unless condition
    ...)
 
@@ -1142,10 +1163,10 @@ o──────────────────────────�
  Failure cases are buffer
  overruns and such...
 
- NOTE: This is the only
- function in the whole
- implementation that modifies
- a value. Careful!
+ NOTE: This function modifies
+ its argument. Aside from the
+ array functions, nothing
+ else does. Careful!
 
  See also:
  int-to-bytes,

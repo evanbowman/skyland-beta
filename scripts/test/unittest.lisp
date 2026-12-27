@@ -1280,6 +1280,73 @@
 (end-test)
 
 
+(begin-test "string to int")
+
+(assert-eq 42 (int "42"))
+(assert-eq -5 (int "-5"))
+(assert-eq 0 (int "0"))
+(assert-eq 2147483647 (int "2147483647"))
+(assert-eq (- -2147483647 1) (int "-2147483648"))
+(assert-v (error? (int "2147483648")))
+(assert-v (error? (int "abc")))
+(assert-v (error? (int "3.5")))
+(assert-v (error? (int "-")))
+(assert-v (error? (int "")))
+
+(end-test)
+
+
+(begin-test "lint common mistakes")
+
+(defn assert-lint-ok (expr)
+  (assert-eq nil (lint expr)))
+
+(defn assert-lint-error (expr)
+  (assert-v (error? (lint expr))))
+
+;; Named arguments cannot be assigned...
+(assert-lint-error '(lambda (a) (setq a 9)))
+(assert-lint-error '(lambda ((a . int)) (let ((b 1)) (+= a b))))
+;; ...unless captured by a nested lambda. Rest arguments are fine too.
+(assert-lint-ok '(lambda (n) (lambda () (setq n (+ n 1)) n)))
+(assert-lint-ok '(lambda (a . r) (setq r a)))
+(assert-lint-ok '(lambda (a) (let ((b a)) (setq b 5))))
+
+(assert-lint-error '(lambda (x) (let ((x 5)) x)))
+(assert-lint-error '(lambda (x) (lambda () (let ((x 5)) x))))
+(assert-lint-error '(lambda (x) (let (((x . y) '(1 . 2))) y)))
+(assert-lint-ok '(lambda (x) (lambda (x) x)))
+(assert-lint-ok '(lambda (a . r) (let ((r 6)) r)))
+
+(assert-lint-error '(lambda (name) '(name age)))
+(assert-lint-error '(lambda (name) `(name ,name)))
+(assert-lint-ok '(lambda (name) `(age ,name ,@name)))
+(assert-lint-ok '(lambda (x) (lookup 'x '((x . 1)))))
+
+(assert-lint-error '(if (find 1 '(1)) 2 3))
+(assert-lint-error '(when (not (find 1 '(1))) 3))
+(assert-lint-ok '(if (nil? (find 1 '(1))) 2 3))
+
+(assert-lint-error '(/ 100 5 2))
+(assert-lint-error '(append '(1) '(2) '(3)))
+(assert-lint-ok '(let ((append (lambda (a b c) 1))) (append 1 2 3)))
+
+(assert-lint-error '(progn (error "x") 1))
+(assert-lint-ok '(lambda () 1 (error "x")))
+(assert-lint-error '(while 1 (error "x")))
+(assert-lint-ok '(while (error "x") 1))
+
+(assert-lint-error '(case 5 ((1 2) 3)))
+(assert-lint-error '(lambda (a b c d e f) 1))
+(assert-lint-error '(lambda (a &optional b) 1))
+(assert-lint-error '(let ((x 1) (y x)) y))
+(assert-lint-ok '(let* ((x 1) (y x)) y))
+
+(unbind 'assert-lint-ok 'assert-lint-error)
+
+(end-test)
+
+
 (begin-test "apropos")
 
 (global 'apropos-test-long-prefix-alpha 'apropos-test-long-prefix-beta)
