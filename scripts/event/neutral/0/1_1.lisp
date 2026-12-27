@@ -156,9 +156,10 @@
                                           (rooms (opponent)))))))
 
   (defn/temp opponent-has-weapons ()
-    (apply + (map (lambda (rsym)
-                    (room-count (opponent) rsym))
-                  weapons)))
+    (> (apply + (map (lambda (rsym)
+                       (room-count (opponent) rsym))
+                     weapons))
+       0))
 
   (defn on-room-destroyed (isle sym)
     (when (and (equal isle (opponent)) (not (opponent-has-weapons)))

@@ -11,7 +11,7 @@
             (hull-damage 0))
         (foreach (lambda (room)
                    (let ((damage (room-damage (player) (get room 1) (get room 2))))
-                     (if damage
+                     (if (> damage 0)
                          (case (rinfo 'category (car room))
                            ('wall   (+= hull-damage damage))
                            ('weapon (+= weapon-damage damage))))))
@@ -20,11 +20,11 @@
         (dialog (tr "<c:Repairman:30>What a nice ship you have here... <B:0> ")
                 (tr "GAH! It's got dents all over it! <B:0>")
                 (tr "Let's see... <B:0>")
-                (if weapon-damage
+                (if (> weapon-damage 0)
                     (format (tr "%@ to fix the damage to your weapons... <B:0>")
                             (* 3 weapon-damage))
                     "")
-                (if hull-damage
+                (if (> hull-damage 0)
                     (format (tr "%@ to fix that hull damage... <B:0>")
                             (int (* 3/4 hull-damage)))
                     "")

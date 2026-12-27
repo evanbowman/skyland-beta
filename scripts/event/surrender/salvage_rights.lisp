@@ -7,7 +7,7 @@
 (lambda (blocks)
   (let ((cnt blocks)
         (taken 0))
-    (while cnt
+    (while (> cnt 0)
       (let (([x . y] (await (sel-input-opponent* nil (format (tr "Take block: (%/%)") (- blocks cnt) blocks)))))
         (let ((took (car (room-load (opponent) x y))))
           (cond

@@ -10,7 +10,7 @@
       1
     ,(if (cdr EXPR)
          (cons 'or (cdr EXPR))
-       0)))
+       nil)))
 
 
 (macro and (EXPR)

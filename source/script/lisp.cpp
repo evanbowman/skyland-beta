@@ -2577,14 +2577,6 @@ Value* get_var(const char* name)
 
 bool is_boolean_true(Value* val)
 {
-    switch (val->type()) {
-    case Value::Type::integer:
-        return val->integer().value_ not_eq 0;
-
-    default:
-        break;
-    }
-
     return val not_eq get_nil();
 }
 
@@ -2917,18 +2909,6 @@ static bool lint_is_call(Value* expr, const char* name)
 }
 
 
-static bool lint_check_condition(Value* cond)
-{
-    if (lint_is_call(cond, "find")) {
-        push_op(make_error("find used as a condition! It returns an index, "
-                           "and index 0 is false. Use contains."));
-        return false;
-    }
-    return true;
-}
-
-
-
 bool lint_find_variable(Value* cv, Value* variable_list, Protected& gvar_list)
 {
     if (cv->type() == Value::Type::symbol) {
@@ -3192,9 +3172,6 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                         push_op(make_error("malformed if expr!"));
                         return;
                     }
-                    if (not lint_check_condition(get_list(expr, 1))) {
-                        return;
-                    }
                     is_special_form = true;
                 } else if (str_eq(name, "let")) {
                     // (let ([(sym val)...]) [body])
@@ -3289,9 +3266,6 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                         push_op(make_error("invalid while syntax!"));
                         return;
                     }
-                    if (not lint_check_condition(get_list(expr, 1))) {
-                        return;
-                    }
                     is_special_form = true;
                     is_while = true;
                 } else if (str_eq(name, "defconstant")) {
@@ -3313,10 +3287,6 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                 if (not is_special_form and
                     not lint_is_redefined(fn_sym, variable_list, gvar_list)) {
                     if (not lint_check_max_args(fn_sym, length(expr) - 1)) {
-                        return;
-                    }
-                    if (str_eq(name, "not") and length(expr) == 2 and
-                        not lint_check_condition(get_list(expr, 1))) {
                         return;
                     }
                     fn = get_var(fn_sym);
@@ -7336,7 +7306,7 @@ BUILTIN_TABLE(
            L_EXPECT_OP(0, symbol);
 
            auto found = globals_tree_find(get_op0()->symbol().unique_id());
-           return make_integer(found not_eq nullptr);
+           return make_boolean(found not_eq nullptr);
        }}},
      {"unbind",
       {EMPTY_SIG(0),

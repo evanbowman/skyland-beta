@@ -53,7 +53,10 @@
 
 ;; First, test the functions used in the implementations of the assert
 ;; functions. If they don't work, then the rest is pointless.
-(unless (and (not 0) (not nil))
+(unless (not nil)
+  (error "broken not"))
+
+(when (not 0)
   (error "broken not"))
 
 (when (not 1)
@@ -131,6 +134,7 @@
 (assert-v (boolean? true))
 (assert-v (boolean? false))
 (assert-v (not (boolean? 55)))
+(assert-v (not (boolean? 0)))
 
 (assert-eq 1 (mod 10 3))
 (assert-eq 1/2 (mod 7/2 1))
@@ -691,7 +695,7 @@
 ;; but again, macroexpanding stuff during evaluation every time isn't
 ;; sensible...
 (assert-eq (read "(and 1 2 3)") '(if (not 1) () (if (not 2) () (if (not 3) () 1))))
-(assert-eq (read "(or 1 2)") '(if 1 1 (if 2 1 0)))
+(assert-eq (read "(or 1 2)") '(if 1 1 (if 2 1 ())))
 (assert-eq (read "(when true nil)") '(if 1 (progn ())))
 (assert-eq (read "(cond ((a 5) 6 7 8) (true nil))")
            '(if (a 5) (progn 6 7 8) (if 1 (progn ()) ())))
@@ -1131,6 +1135,38 @@
 (assert-v (not (and true (or false false))))
 (assert-v (or (and false true) (and true true)))
 
+;; nil is the only false value. Zero is true.
+(defn zero-tests (z)
+  (list (if z 'yes 'no)
+        (not z)
+        (and z z)
+        (or z nil)
+        (cond (z 'yes) (true 'no))
+        (let ((n 0))
+          (while (and z (< n 3))
+            (+= n 1))
+          n)))
+
+(setq temp '(yes nil 1 1 yes 3))
+(assert-eq temp (zero-tests 0))
+(assert-eq temp ((compile zero-tests) 0))
+(assert-eq '(0 0) (filter (lambda (x) x) '(0 nil 0)))
+
+(defn false-tests (a b)
+  (list (equal a b)
+        (< b a)
+        (> a b)
+        (> (float a) (float b))
+        (not a)
+        (or nil (equal a b))
+        (and a (equal a b))))
+
+(setq temp (fill 7 nil))
+(assert-eq temp (false-tests 1 2))
+(assert-eq temp ((compile false-tests) 1 2))
+
+(unbind 'zero-tests 'false-tests)
+
 (unbind 'side-effect 'temp)
 
 (end-test)
@@ -1322,10 +1358,6 @@
 (assert-lint-error '(lambda (name) `(name ,name)))
 (assert-lint-ok '(lambda (name) `(age ,name ,@name)))
 (assert-lint-ok '(lambda (x) (lookup 'x '((x . 1)))))
-
-(assert-lint-error '(if (find 1 '(1)) 2 3))
-(assert-lint-error '(when (not (find 1 '(1))) 3))
-(assert-lint-ok '(if (nil? (find 1 '(1))) 2 3))
 
 (assert-lint-error '(/ 100 5 2))
 (assert-lint-error '(append '(1) '(2) '(3)))

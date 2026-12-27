@@ -179,8 +179,8 @@ o──────────────────────────�
 
  Note: The index of the first
  element is zero, and zero is
- false! Do not use find as a
- condition, use contains.
+ true. Only nil means that
+ the value was not found.
 
 
 o────────────────────────────o
@@ -665,7 +665,7 @@ o──────────────────────────�
 
  (boolean? v)
 
- Returns true if v is 0, 1 or
+ Returns true if v is 1 or
  nil. The language treats all
  non-nil as true in control
  flow expressions, but the
@@ -727,14 +727,11 @@ o──────────────────────────�
  and b are equivalent. Return
  a false value otherwise.
 
- False values include 0 or
- nil. True values include
- everything else.
+ nil is the only false value.
+ True values include
+ everything else, even 0.
 
- equal may not return zero
- or one! Return type is not
- specified, only guaranteed
- to be true or false.
+ equal returns 1 or nil.
 
 
 o────────────────────────────o

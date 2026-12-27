@@ -176,6 +176,11 @@
                  (max-hp . 200)
                  (category . weapon)))))
 
+;; alloc-space must give up when the block can never fit.
+(terrain-set (player) -1)
+(alloc-space 'power-core)
+(assert-eq 1 (terrain (player)))
+(terrain-set (player) 4)
 
 (end-test)
 
@@ -561,6 +566,13 @@
 ;; This includes variable declarations that are not processed at startup. The
 ;; linter needs them!
 (eval-file "/scripts/adventure_vars.lisp")
+
+(assert-v (not (adv-var-load 'mercenary-event)))
+(adv-var-store 'mercenary-event true)
+(assert-v (adv-var-load 'mercenary-event))
+(assert-v (not (adv-var-load 'sylph-shop-intro)))
+(adv-var-store 'mercenary-event false)
+(assert-v (not (adv-var-load 'mercenary-event)))
 
 (let ((last nil))
   (filesystem-walk

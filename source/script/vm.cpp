@@ -692,7 +692,7 @@ TOP:
             read<Not>(*vm_ctx->code_, vm_ctx->pc_);
             auto input = get_op0();
             pop_op();
-            push_op(make_integer(not is_boolean_true(input)));
+            push_op(make_boolean(not is_boolean_true(input)));
             break;
         }
 

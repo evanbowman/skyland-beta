@@ -104,7 +104,7 @@
   (exit))
 
 
-(let ((bad (choice 2)))
+(let ((bad (chance 2)))
   (defn on-dialog-accepted ()
     (cond
      (bad (join-bad))

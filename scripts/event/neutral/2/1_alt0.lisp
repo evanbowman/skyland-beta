@@ -31,7 +31,7 @@
       (on-dialog-declined)))
 
 
-(let ((bad (choice 2)))
+(let ((bad (chance 2)))
 
   (if (< (zone) 2)
       (secret

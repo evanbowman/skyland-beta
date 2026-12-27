@@ -25,7 +25,7 @@
                         (eval-file "/scripts/event/surrender/crew.lisp")))
 
   (let ((tot (floor (/ (length (rooms (opponent))) 5))))
-      (when tot
+      (when (> tot 0)
         (dialog-opts-push
          (format (tr "Salvage rights: % blocks.") tot)
          (lambda ()

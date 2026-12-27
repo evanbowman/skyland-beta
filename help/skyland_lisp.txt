@@ -305,10 +305,11 @@
  the improper list form.
 
  (if cond then else)
- Conditional. nil and 0
- are false, all other values
- are true:
+ Conditional. nil is false,
+ all other values are true,
+ including 0:
  (if 1 "yes" "no") ; "yes"
+ (if 0 "yes" "no") ; "yes"
  (if nil "yes" "no") ; "no"
 
  (when cond body...)
@@ -623,8 +624,8 @@
  Returns the index of val,
  or nil if not found:
  (find 3 '(1 2 3)) ; => 2
- Index 0 is false! To test
- for membership, use:
+ For a membership test that
+ returns true or nil, use:
  (contains '(1 2 3) 1) ; => 1
 
  (get lst index)
@@ -871,22 +872,19 @@
  Deep structural equality.
  Works on all types:
  (equal '(1 2) '(1 2)) ; 1
- (equal '(1 2) '(1 3)) ; 0
+ (equal '(1 2) '(1 3)) ; nil
  Values of different types
  are never equal:
- (equal 1 1.0) ; 0
- True is 1, but false may be
- either 0 or nil. Test for it
- with (not v), rather than
- (equal v false).
+ (equal 1 1.0) ; nil
+ True is 1, false is nil.
 
  (not v)
- Logical negation. nil and 0
- are false, everything else
- is true:
- (not 0)   ; => true
+ Logical negation. nil is
+ false, everything else is
+ true, including 0:
+ (not 0)   ; => nil
  (not nil) ; => true
- (not 1)   ; => 0
+ (not 1)   ; => nil
 
  (< a b) / (> a b)
  Numeric comparison. Works

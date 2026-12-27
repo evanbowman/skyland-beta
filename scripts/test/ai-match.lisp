@@ -29,7 +29,7 @@
 
 (global 'match-seed) ;; Bound by the engine; global leaves the value alone.
 
-;; Unset settings are nil. Note that 0 is false, so test for nil instead.
+;; Unset settings are nil.
 (defn/temp setting (sym default)
   (if (and (bound? sym) (not (equal (eval sym) nil)))
       (eval sym)

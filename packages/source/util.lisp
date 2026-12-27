@@ -90,7 +90,7 @@
            (let ((opt (get lore-opts (decr sel))))
              (setq msg (cdr opt))
              (setq lore-opts (remove lore-opts opt)))))))
-    result))
+    (equal result 1)))
 
 
 (defn/c dialog-choice* ((text . string) choices)
@@ -118,7 +118,7 @@
 (defn/c alloc-space ((sym . symbol))
   (let ((size (rinfo 'size sym))
         (iters 4))
-    (while (and iters (not (construction-sites (player) size)))
+    (while (and (> iters 0) (not (construction-sites (player) size)))
       (terrain-set (player) (+ (terrain (player)) 1))
       (setq iters (decr iters)))))
 
@@ -201,7 +201,7 @@
     (bit-shift-left 1 found)))
 
 (defn/c adv-var-load ((name . symbol))
-  (bit-and adv-var-set (adv-var-mask name)))
+  (not (equal 0 (bit-and adv-var-set (adv-var-mask name)))))
 
 (defn/c adv-var-store ((name . symbol) val)
   (let ((mask (adv-var-mask name)))
