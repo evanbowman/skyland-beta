@@ -1029,11 +1029,10 @@ o──────────────────────────�
 
  (and expressions...)
 
- Return true if all
- expressions evaluate to
- true. Returns true itself,
- and not the value of the
- last expression. Stop checking
+ Return the value of the last
+ expression if all expressions
+ evaluate to true, otherwise
+ nil. Stop checking
  expressions if any expression
  evaluates to false.
 
@@ -1042,12 +1041,11 @@ o──────────────────────────�
 
  (or expressions...)
 
- Return true if one expression
- evaluates to true. Returns
- true itself, and not the
- value of the expression, so
- (or x default) will not give
- you x. Stop
+ Return the value of the first
+ expression that evaluates to
+ true, or nil if none do, so
+ (or x default) gives you x
+ unless x is nil. Stop
  checking expressions if any
  expression evaluates to true.
 

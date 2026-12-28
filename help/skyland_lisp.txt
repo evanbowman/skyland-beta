@@ -363,17 +363,16 @@
  Returns nil at the first
  false value without
  evaluating the rest. If all
- are true, returns true, not
- the last value:
- (and 1 5) ; => 1
+ are true, returns the last
+ value:
+ (and 1 5) ; => 5
 
  (or exprs...)
  Short-circuit logical OR.
- Returns true at the first
- true value without
- evaluating the rest. Returns
- true, not the value:
- (or nil 5) ; => 1
+ Returns the first true value
+ without evaluating the rest,
+ or nil if there is none:
+ (or nil 5) ; => 5
 
  (setq symbol value)
  Assigns a value to an
@@ -521,7 +520,7 @@
  and, or, when, unless, cond,
  case, and let*.
  For example, (and 1 2 3)
- expands to nested if/not
+ expands to nested if
  expressions, and (case ...)
  expands to nested if/equal.
 

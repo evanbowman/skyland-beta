@@ -6,19 +6,16 @@
 
 
 (macro or (EXPR)
- `(if ,(car EXPR)
-      1
-    ,(if (cdr EXPR)
-         (cons 'or (cdr EXPR))
-       nil)))
+  (if (cdr EXPR)
+      `(let ((--or ,(car EXPR)))
+         (if --or --or ,(cons 'or (cdr EXPR))))
+    (car EXPR)))
 
 
 (macro and (EXPR)
- `(if (not ,(car EXPR))
-      nil
-    ,(if (cdr EXPR)
-         (cons 'and (cdr EXPR))
-       1)))
+  (if (cdr EXPR)
+      `(if ,(car EXPR) ,(cons 'and (cdr EXPR)))
+    (car EXPR)))
 
 (macro cond (EXPR)
  `(if ,(car (car EXPR))

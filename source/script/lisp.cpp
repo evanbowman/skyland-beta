@@ -4825,6 +4825,11 @@ static void macroexpand_macro()
     macroexpand();
 
     auto lat = get_op0();
+    if (not is_list(lat)) {
+        // A macro may expand to an atom, a quoted symbol, or an error.
+        return;
+    }
+
     for (; lat not_eq get_nil(); lat = lat->cons().cdr()) {
         auto car_val = lat->cons().car();
         if (is_list(car_val)) {

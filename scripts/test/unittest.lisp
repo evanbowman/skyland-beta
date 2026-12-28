@@ -610,6 +610,21 @@
 (assert-eq (read "(-blahh 1 2 3 4)")
            '(list (if a 1 (list (if a 2 (list (if a 3 (list (if a 4 3)))))))))
 
+;; Macros may expand to something other than a list.
+(macro -last (EXPR)
+       (if (cdr EXPR)
+           (cons '-last (cdr EXPR))
+         (car EXPR)))
+(assert-eq 3 (read "(-last 1 2 3)"))
+(assert-eq '(a 2 b) (read "(a (-last 1 2) (-last b))"))
+(assert-eq ''foo (read "(-last 1 'foo)"))
+
+(macro -fails (EXPR)
+       (if (car EXPR)
+           (error "macro failed")
+         `(when 1 2)))
+(assert-error-status (read "(-fails 1)") "macro failed")
+
 (global 'temp)
 
 (setq temp 9)
@@ -694,8 +709,8 @@
 ;; Test some macros... the reader eagerly expands macros. This is pretty bad,
 ;; but again, macroexpanding stuff during evaluation every time isn't
 ;; sensible...
-(assert-eq (read "(and 1 2 3)") '(if (not 1) () (if (not 2) () (if (not 3) () 1))))
-(assert-eq (read "(or 1 2)") '(if 1 1 (if 2 1 ())))
+(assert-eq (read "(and 1 2 3)") '(if 1 (if 2 3)))
+(assert-eq (read "(or 1 2)") '(let ((--or 1)) (if --or --or 2)))
 (assert-eq (read "(when true nil)") '(if 1 (progn ())))
 (assert-eq (read "(cond ((a 5) 6 7 8) (true nil))")
            '(if (a 5) (progn 6 7 8) (if 1 (progn ()) ())))
@@ -1147,7 +1162,7 @@
             (+= n 1))
           n)))
 
-(setq temp '(yes nil 1 1 yes 3))
+(setq temp '(yes nil 0 0 yes 3))
 (assert-eq temp (zero-tests 0))
 (assert-eq temp ((compile zero-tests) 0))
 (assert-eq '(0 0) (filter (lambda (x) x) '(0 nil 0)))
@@ -1165,7 +1180,37 @@
 (assert-eq temp (false-tests 1 2))
 (assert-eq temp ((compile false-tests) 1 2))
 
-(unbind 'zero-tests 'false-tests)
+;; and/or return the value that decided the result.
+(defn value-tests (a b)
+  (list (or nil 5)
+        (or a b)
+        (or nil nil b)
+        (or nil nil)
+        (and a b)
+        (and a nil b)
+        (or (or nil a) b)
+        (or nil (or nil b))
+        (and (or nil a) (or nil b))
+        (or (and a nil) (and b a))
+        (or a)
+        (and b)
+        (or nil 'x)
+        (and 'x '(1 2))))
+
+(setq temp '(5 1 2 nil 2 nil 1 2 2 1 1 2 x (1 2)))
+(assert-eq temp (value-tests 1 2))
+(assert-eq temp ((compile value-tests) 1 2))
+
+;; or evaluates each expression at most once.
+(setq temp 0)
+(assert-eq 1 (or (progn (+= temp 1) temp) 5))
+(assert-eq 1 temp)
+
+(assert-v (error? (or (error "x") 1)))
+(assert-v (error? (or nil (error "x"))))
+(assert-v (error? (and 1 (error "x"))))
+
+(unbind 'zero-tests 'false-tests 'value-tests)
 
 (unbind 'side-effect 'temp)
 
