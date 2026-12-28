@@ -359,10 +359,8 @@
 (assert-eq -2 (apply - (reverse '(3 1))))
 (assert-eq 8640 (apply * (flatten '((1 1 2) 3 (5 (1 1 (2 3) 6) 8)))))
 (assert-eq '(10 11 12 13 14 0 1 2 3 4) (difference (range 0 10) (range 5 15)))
-(assert-eq '(2 3) (union (range 10) '(-1 2 2 3 12 12 14)))
+(assert-eq '(2 3) (intersection (range 10) '(-1 2 2 3 12 12 14)))
 (assert-v ((pos-equalto? 1 5) '(1 5 7)))
-(assert-eq (car '(2 . 3)) (first '(2 . 3)))
-(assert-eq (cdr '(4 . 5)) (second '(4 . 5)))
 
 (end-test)
 

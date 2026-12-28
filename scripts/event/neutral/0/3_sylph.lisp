@@ -69,13 +69,13 @@
     (let ((xy (cdr (wg-pos))))
       ;; Switch the current map node back to visited, so that it doesn't appear
       ;; as a shop on the world map.
-      (wg-node-set (first xy) (second xy) wg-id-visited)))
+      (wg-node-set (car xy) (cdr xy) wg-id-visited)))
 
 
   (defn/temp setup-shop ()
     (let ((xy (cdr (wg-pos))))
       ;; Swap the current level type, converting it temporarily into a shop.
-      (wg-node-set (first xy) (second xy) wg-id-shop)
+      (wg-node-set (car xy) (cdr xy) wg-id-shop)
       (await (dialog* (tr "<c:Sylph Quartermaster:53>Standing by. Come see me again when you're ready! <B:0> (or use the START menu to return to the world map)")))))
 
 

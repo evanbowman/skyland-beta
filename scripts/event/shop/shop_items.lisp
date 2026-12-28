@@ -30,7 +30,7 @@
                                   ret)))))
 
         (map (lambda (kvp)
-               (push-result (first kvp) (second kvp) (rinfo 'size (first kvp))))
+               (push-result (car kvp) (cdr kvp) (rinfo 'size (car kvp))))
              opts)
 
         ret))))

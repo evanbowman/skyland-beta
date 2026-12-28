@@ -47,7 +47,7 @@
 
 
 (defn/c make-set (val)
-  (union val val))
+  (intersection val val))
 
 
 (defn/c push-set (sym val)

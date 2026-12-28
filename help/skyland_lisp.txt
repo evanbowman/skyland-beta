@@ -531,16 +531,16 @@
  Creates a pair:
  (cons 1 2) ; => (1 . 2)
 
- (car pair) / (first pair)
+ (car pair)
  Returns the first element.
 
- (cdr pair) / (second pair)
+ (cdr pair) / (rest pair)
  Returns the second element.
  For a list, that's the rest
  of the list. Use cadr for
  the second item:
- (second '(1 2 3)) ; => (2 3)
- (cadr '(1 2 3))   ; => 2
+ (cdr '(1 2 3))  ; => (2 3)
+ (cadr '(1 2 3)) ; => 2
 
  (caar lst)
  Shorthand: (car (car lst))
@@ -661,11 +661,12 @@
  ; => (10 11 12 13 14
  ;     0 1 2 3 4)
 
- (union a b)
+ (intersection a b)
  Returns elements of b that
  are in a:
- (union (range 10)
-        '(-1 2 2 3 12))
+ (intersection
+   (range 10)
+   '(-1 2 2 3 12))
  ; => (2 3)
 
 

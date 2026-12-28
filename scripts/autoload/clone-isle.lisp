@@ -11,7 +11,7 @@
                       (map (lambda (room)
                              (let ((size-xy (rinfo 'size (car room))))
                                (list (car room)
-                                     (- t (+ (first size-xy)
+                                     (- t (+ (car size-xy)
                                              (get room 1)))
                                      (get room 2))))
                            (rooms src)))

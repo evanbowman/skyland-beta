@@ -37,9 +37,9 @@
               (map (lambda (kvp)
                      (setq hint
                            (cons (string
-                                  (string (second kvp))
+                                  (string (cdr kvp))
                                   " "
-                                  (rinfo 'name (first kvp))
+                                  (rinfo 'name (car kvp))
                                   ",")
                                  hint)))
                    rem)

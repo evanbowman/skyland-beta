@@ -89,7 +89,7 @@ Value* builtin_comp_less_than(int argc);
 Value* builtin_comp_greater_than(int argc);
 Value* builtin_find(int argc);
 Value* builtin_difference(int argc);
-Value* builtin_union(int argc);
+Value* builtin_intersection(int argc);
 Value* builtin_length(int argc);
 Value* builtin_fill(int argc);
 Value* builtin_get(int argc);

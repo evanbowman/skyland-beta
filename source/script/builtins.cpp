@@ -1511,7 +1511,7 @@ Value* builtin_difference(int argc)
 }
 
 
-Value* builtin_union(int argc)
+Value* builtin_intersection(int argc)
 {
     ListBuilder list;
 

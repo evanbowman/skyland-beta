@@ -66,7 +66,7 @@
             (let ((reward 0))
               (foreach
                (lambda (xy)
-                 (room-new (player) (list 'lemon-tree (first xy) (second xy)))
+                 (room-new (player) (list 'lemon-tree (car xy) (cdr xy)))
                  (sound "gravel")
                  (sleep 175)
                  (+= reward 1400))

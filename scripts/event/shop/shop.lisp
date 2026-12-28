@@ -23,8 +23,8 @@
 
   (let ((str (file-get-line file (+ (mod (hash xy) (file-line-count file)) 1))))
     (let ((kvp (eval (read str))))
-      (opponent-init (first kvp) 'neutral)
-      (island-configure (opponent) (second kvp)))))
+      (opponent-init (car kvp) 'neutral)
+      (island-configure (opponent) (cdr kvp)))))
 
 
 
@@ -97,7 +97,7 @@
                        ;; Switch the current map node to a visited node
                        ;; type, preventing us from talking to the
                        ;; shopkeeper if we return. (empty shop!)
-                       (wg-node-set (first xy) (second xy) 1))
+                       (wg-node-set (car xy) (cdr xy) 1))
                      (exit))))))
 
           (dialog-opts-push (if (> (length (format (tr "describe %") name)) 26)

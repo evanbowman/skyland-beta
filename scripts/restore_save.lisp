@@ -70,7 +70,7 @@
     (let ((grp (load 'groups))
           (join (lambda (g)
                   (let ((grp g))
-                    (lambda (xy) (groups-add grp (first xy) (second xy)))))))
+                    (lambda (xy) (groups-add grp (car xy) (cdr xy)))))))
       (when grp
         (groups-reset)
         (map (join 'Up) (lookup 'Up grp))
@@ -78,7 +78,7 @@
         (map (join 'Right) (lookup 'Right grp))
         ;; See also: powerdown_allowed config in init.lisp
         (map (lambda (xy)
-               (poweroff (player) (first xy) (second xy) true))
+               (poweroff (player) (car xy) (cdr xy) true))
              (lookup 'poweroff grp))))
 
     (let ((fact (load 'faction)))

@@ -73,7 +73,6 @@ o──────────────────────────�
 o────────────────────────────o
 
  (car pair)
- (first pair)
 
  Return the first element
  of a pair.
@@ -82,7 +81,6 @@ o──────────────────────────�
 o────────────────────────────o
 
  (cdr pair)
- (second pair)
  (rest pair)
 
  Return the second element
@@ -91,7 +89,7 @@ o──────────────────────────�
  Note: For a list, this is
  the rest of the list, and
  not the second item! i.e.:
- (second '(1 2 3)) -> (2 3)
+ (cdr '(1 2 3)) -> (2 3)
  Use cadr for the second item
  of a list.
 
@@ -337,14 +335,11 @@ o──────────────────────────�
 
 o────────────────────────────o
 
- (union l1 l2)
+ (intersection l1 l2)
 
  Return a list of elements
  found in both l1 and l2,
  without duplicates.
-
- Note: Despite the name, this
- is a set intersection!
 
 
 

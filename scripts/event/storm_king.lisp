@@ -98,7 +98,7 @@
 
 (if (> (difficulty) difficulty-normal)
     (let ((s (filter (lambda (xy)
-                       (> (second xy) 10))
+                       (> (cdr xy) 10))
                      (chr-slots (opponent)))))
       (map (lambda (x)
              (let ((sl (get s x)))
