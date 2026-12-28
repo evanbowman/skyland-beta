@@ -343,7 +343,16 @@ public:
     void record_stats();
 
 
+    // Also notes what the character was doing, and where, as the room might not
+    // exist by the time that the death is recorded.
     void set_cause_of_death(const char* source);
+
+
+    Activity activity() const;
+
+
+    // Written to save files, so don't rename them.
+    static const char* activity_name(Activity activity);
 
 
     // Add a dead crewmember to crew-lost, a lisp list with the most recent

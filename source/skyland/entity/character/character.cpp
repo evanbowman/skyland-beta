@@ -446,9 +446,70 @@ void Character::record_stats()
 
 
 
+static constexpr u8 no_room = 255;
+
+
+
 void Character::set_cause_of_death(const char* source)
 {
     stats_->cause_of_death_ = source;
+    stats_->last_activity_ = activity();
+    stats_->died_away_ = not is_player_island(parent_);
+
+    if (auto room = parent_->get_room(grid_position())) {
+        stats_->last_room_ = room->metaclass_index();
+    } else {
+        stats_->last_room_ = no_room;
+    }
+}
+
+
+
+Activity Character::activity() const
+{
+    switch (state_) {
+    case State::fighting:
+        return Activity::fight;
+
+    case State::plunder_room:
+        return Activity::plunder;
+
+    case State::repair_room:
+        return Activity::repair;
+
+    case State::extinguish_fire:
+        return Activity::extinguish;
+
+    case State::moving_or_idle:
+    case State::after_transport:
+    case State::chatting:
+        break;
+    }
+
+    if (has_movement_path()) {
+        return Activity::walk;
+    }
+
+    if (health_ < max_health_) {
+        auto room = parent_->get_room(grid_position());
+        if (room and room->cast<Infirmary>()) {
+            return Activity::heal;
+        }
+    }
+
+    return Activity::idle;
+}
+
+
+
+const char* Character::activity_name(Activity activity)
+{
+    static constexpr const char* names[] = {
+        "idle", "walk", "heal", "fight", "plunder", "repair", "extinguish"};
+
+    static_assert(sizeof names / sizeof names[0] == (int)Activity::count);
+
+    return names[(int)activity];
 }
 
 
@@ -475,6 +536,15 @@ void Character::record_loss()
     }
     if (auto cause = stats_->cause_of_death_) {
         info.push_back(L_CONS(L_SYM("cause"), L_SYM(cause)));
+        info.push_back(L_CONS(L_SYM("doing"),
+                              L_SYM(activity_name(stats_->last_activity_))));
+        if (stats_->last_room_ not_eq no_room) {
+            auto mt = load_metaclass(MetaclassIndex(stats_->last_room_));
+            info.push_back(L_CONS(L_SYM("room"), L_SYM((*mt)->name())));
+        }
+        if (stats_->died_away_) {
+            info.push_back(L_CONS(L_SYM("away"), L_INT(1)));
+        }
     }
 
     Protected lost(L_CONS(info.result(), get_var("crew-lost")));
@@ -1136,7 +1206,7 @@ static const char* melee_damage_source(Character::Race race)
         return DamageSource::sylph;
 
     case Character::Race::dog:
-        break;
+        return DamageSource::dog;
     }
     return nullptr;
 }
@@ -1448,6 +1518,7 @@ void Character::apply_radiation_damage(Health amount)
 {
     radiation_counter_ = 230;
 
+    DamageSource source(DamageSource::radiation);
     apply_damage(amount);
 }
 

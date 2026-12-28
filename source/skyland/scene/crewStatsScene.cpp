@@ -59,7 +59,25 @@ CrewStatsScene::CrewStatsScene(CharacterId selected_chr)
 struct LostCrewmember
 {
     u8 icon_ = 0;
+    bool away_ = false;
+    int id_ = 0;
+    Character::Race race_ = Character::Race::default_race;
     StringBuffer<32> cause_;
+    StringBuffer<32> doing_;
+    StringBuffer<32> room_;
+
+
+    bool left_behind() const
+    {
+        return str_eq(cause_.c_str(), DamageSource::left_behind);
+    }
+
+
+    // Nobody wants to leave the dog behind.
+    bool adopted() const
+    {
+        return race_ == Character::Race::dog and left_behind();
+    }
 };
 
 
@@ -76,8 +94,18 @@ static LostCrewmember load_lost_crewmember(int index)
         auto val = kvp->cons().cdr();
         if (str_eq(key, "icon")) {
             result.icon_ = lisp::to_integer(val);
+        } else if (str_eq(key, "id")) {
+            result.id_ = lisp::to_integer(val);
+        } else if (str_eq(key, "race")) {
+            result.race_ = (Character::Race)lisp::to_integer(val);
         } else if (str_eq(key, "cause")) {
             result.cause_ = val->symbol().name();
+        } else if (str_eq(key, "doing")) {
+            result.doing_ = val->symbol().name();
+        } else if (str_eq(key, "room")) {
+            result.room_ = val->symbol().name();
+        } else if (str_eq(key, "away")) {
+            result.away_ = true;
         }
     });
 
@@ -109,10 +137,82 @@ static StringBuffer<32> cause_of_death_label(const char* cause)
         return SYS_CSTR(faction_goblin);
     } else if (str_eq(cause, DamageSource::sylph)) {
         return SYS_CSTR(faction_sylph);
+    } else if (str_eq(cause, DamageSource::dog)) {
+        return SYS_CSTR(crew_lost_dog);
     } else if (str_eq(cause, DamageSource::dust_storm)) {
         return SYS_CSTR(weather_dust);
+    } else if (str_eq(cause, DamageSource::radiation)) {
+        return SYS_CSTR(crew_lost_radiation);
     } else if (auto mt = load_metaclass(cause)) {
         return (*mt)->ui_name()->c_str();
+    }
+    return "";
+}
+
+
+
+static StringBuffer<32> activity_label(const char* doing)
+{
+    static constexpr SystemString labels[] = {
+        SystemString::crew_lost_idle,
+        SystemString::crew_lost_walk,
+        SystemString::crew_lost_heal,
+        SystemString::crew_lost_fight,
+        SystemString::crew_lost_plunder,
+        SystemString::crew_lost_repair,
+        SystemString::crew_lost_extinguish,
+    };
+
+    static_assert(sizeof labels / sizeof labels[0] == (int)Activity::count);
+
+    for (int i = 0; i < (int)Activity::count; ++i) {
+        if (str_eq(doing, Character::activity_name((Activity)i))) {
+            return loadstr(labels[i])->c_str();
+        }
+    }
+    return "";
+}
+
+
+
+static StringBuffer<32> remark(const LostCrewmember& lost)
+{
+    static constexpr SystemString remarks[][2] = {
+        {SystemString::crew_lost_remark_idle_1,
+         SystemString::crew_lost_remark_idle_2},
+        {SystemString::crew_lost_remark_walk_1,
+         SystemString::crew_lost_remark_walk_2},
+        {SystemString::crew_lost_remark_heal_1,
+         SystemString::crew_lost_remark_heal_2},
+        {SystemString::crew_lost_remark_fight_1,
+         SystemString::crew_lost_remark_fight_2},
+        {SystemString::crew_lost_remark_plunder_1,
+         SystemString::crew_lost_remark_plunder_2},
+        {SystemString::crew_lost_remark_repair_1,
+         SystemString::crew_lost_remark_repair_2},
+        {SystemString::crew_lost_remark_extinguish_1,
+         SystemString::crew_lost_remark_extinguish_2},
+    };
+
+    static_assert(sizeof remarks / sizeof remarks[0] == (int)Activity::count);
+
+    // Chosen by id, so that a card always shows the same remark.
+    const int variant = lost.id_ % 2;
+
+    if (lost.race_ == Character::Race::dog) {
+        return SYS_CSTR(crew_lost_remark_dog);
+    }
+
+    if (lost.left_behind()) {
+        return variant ? SYS_CSTR(crew_lost_remark_left_behind_2)
+                       : SYS_CSTR(crew_lost_remark_left_behind_1);
+    }
+
+    for (int i = 0; i < (int)Activity::count; ++i) {
+        if (str_eq(lost.doing_.c_str(),
+                   Character::activity_name((Activity)i))) {
+            return loadstr(remarks[i][variant])->c_str();
+        }
     }
     return "";
 }
@@ -130,29 +230,65 @@ void CrewStatsScene::show_lost()
 
     const auto lost = load_lost_crewmember(page_index_ - chrs_.size());
 
-    Text::print(SYS_CSTR(crew_lost_title), {8, 3});
+    // Looks like a rubber stamp.
+    StringBuffer<32> title(" ");
+    title += lost.adopted() ? SYS_CSTR(crew_lost_dog_title)
+                            : SYS_CSTR(crew_lost_title);
+    title += " ";
+    Text::print(title.c_str(),
+                {8, 3},
+                FontColors{custom_color(0xf0f3d8), custom_color(0xc87858)});
 
-    StringBuffer<96> line;
+    u8 y = 7;
 
-    if (str_eq(lost.cause_.c_str(), DamageSource::left_behind)) {
-        line = SYS_CSTR(crew_lost_left_behind);
-    } else {
-        auto cause = cause_of_death_label(lost.cause_.c_str());
-        if (cause.empty()) {
-            line = SYS_CSTR(crew_lost_unknown);
-        } else {
-            line = SYS_CSTR(crew_lost_killed_by);
-            const int cause_len = utf8::len(cause.c_str());
-            const bool fits =
-                (int)utf8::len(line.c_str()) + cause_len < stat_line_width;
+    auto print_row = [&](const char* label, const char* value) {
+        Text::print(label, {4, y}, colors);
+        const int label_len = utf8::len(label);
+        const int value_len = utf8::len(value);
+        if (value_len) {
+            if (label_len + value_len >= stat_line_width) {
+                y += 2;
+            }
             Text::print(
-                cause.c_str(),
-                {(u8)(4 + stat_line_width - cause_len), (u8)(fits ? 7 : 9)},
-                colors);
+                value, {(u8)(4 + stat_line_width - value_len), y}, colors);
+        }
+        y += 2;
+    };
+
+    const auto cause = cause_of_death_label(lost.cause_.c_str());
+
+    if (lost.adopted()) {
+        print_row(SYS_CSTR(crew_lost_dog_adopted), "");
+    } else if (lost.left_behind()) {
+        print_row(SYS_CSTR(crew_lost_left_behind), "");
+    } else if (cause.empty()) {
+        print_row(SYS_CSTR(crew_lost_unknown), "");
+    } else {
+        print_row(SYS_CSTR(crew_lost_killed_by), cause.c_str());
+    }
+
+    const auto doing = activity_label(lost.doing_.c_str());
+    if (not doing.empty()) {
+        print_row(SYS_CSTR(crew_lost_while), doing.c_str());
+    }
+
+    if (not lost.room_.empty()) {
+        if (auto mt = load_metaclass(lost.room_.c_str())) {
+            print_row(SYS_CSTR(crew_lost_in), (*mt)->ui_name()->c_str());
         }
     }
 
-    Text::print(line.c_str(), {4, 7}, colors);
+    if (lost.away_ and not lost.left_behind()) {
+        print_row(SYS_CSTR(crew_lost_away), "");
+    }
+
+    static constexpr u8 remark_y = 17;
+
+    if (y <= remark_y) {
+        Text::print(remark(lost).c_str(),
+                    {4, remark_y},
+                    FontColors{custom_color(0x495ac5), custom_color(0xe1e6da)});
+    }
 }
 
 
@@ -165,9 +301,12 @@ void CrewStatsScene::show_page()
 
     Character* chr = nullptr;
     u8 chr_icon = 0;
+    bool grayscale = false;
 
     if (showing_lost()) {
-        chr_icon = load_lost_crewmember(page_index_ - chrs_.size()).icon_;
+        const auto lost = load_lost_crewmember(page_index_ - chrs_.size());
+        chr_icon = lost.icon_;
+        grayscale = not lost.adopted();
     } else {
         chr = Character::find_by_id(chrs_[page_index_]).first;
         if (not chr) {
@@ -176,8 +315,8 @@ void CrewStatsScene::show_page()
         chr_icon = chr->get_icon();
     }
 
-    PLATFORM.screen().set_shader(showing_lost() ? lost_crew_shader
-                                                : APP.environment().shader());
+    PLATFORM.screen().set_shader(grayscale ? lost_crew_shader
+                                           : APP.environment().shader());
 
     if (not chr_icon) {
         // Two question marks: 31 also prompts the player to choose an icon.

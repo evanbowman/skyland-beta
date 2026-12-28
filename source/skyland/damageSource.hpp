@@ -26,7 +26,9 @@ public:
     static constexpr const char* human = "human";
     static constexpr const char* goblin = "goblin";
     static constexpr const char* sylph = "sylph";
+    static constexpr const char* dog = "dog";
     static constexpr const char* dust_storm = "dust-storm";
+    static constexpr const char* radiation = "radiation";
     static constexpr const char* left_behind = "left-behind";
 
 

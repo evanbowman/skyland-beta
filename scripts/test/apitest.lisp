@@ -409,7 +409,9 @@
 (foreach (lambda (sym)
            (assert-v (symbol? sym)))
          '(crew-lost race icon cause
-           fire human goblin sylph dust-storm left-behind))
+           fire human goblin sylph dust-storm radiation left-behind
+           doing room away
+           idle walk heal fight plunder repair extinguish))
 
 (end-test)
 
