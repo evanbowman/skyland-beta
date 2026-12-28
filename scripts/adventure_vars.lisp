@@ -9,7 +9,8 @@
 
 
 (setq adv-var-list '(mercenary-event
-                     sylph-shop-intro))
+                     sylph-shop-intro
+                     lost-crew-rescued))
 
 (when (> (length adv-var-list) 31)
   (fatal "Too many adventure vars! Cannot fit in integer bitfield adv-var-set"))

@@ -27,6 +27,7 @@
  (cons 'qvar qvar)
  (cons 'adventure-log adventure-log)
  (cons 'crew-lost crew-lost)
+ (cons 'adv-var-set adv-var-set)
  (cons 'zone-shop-items zone-shop-items)
  (cons 'groups (groups))
  (cons 'nav (wg-nav-path))

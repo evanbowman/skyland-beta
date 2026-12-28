@@ -942,6 +942,7 @@ enum class SystemString {
     crew_lost_remark_dog,
     crew_lost_dog_title,
     crew_lost_dog_adopted,
+    crew_lost_missing_title,
 
     count,
 };

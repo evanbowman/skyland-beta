@@ -23,6 +23,10 @@
 
     (setq crew-lost (load 'crew-lost))
 
+    ;; Older save files don't include adv-var-set.
+    (when-let ((flags (load 'adv-var-set)))
+      (setq adv-var-set flags))
+
     (wg-nav-path-set (load 'nav))
 
     (when (> (load 'save-protocol) 2)

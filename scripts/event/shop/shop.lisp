@@ -153,9 +153,12 @@
 
 
 
-(defn on-fadein ()
-  (dialog
-   (tr (s+ "<c:Shopkeeper:7>Welcome to my shop! Let me know if you see anything you like! "
-           "(When done, use the START menu to return to your sky chart!)")))
+(let ((return-lost-crew (eval-file "/scripts/event/shop/check_lost_crew.lisp")))
+  (defn on-fadein ()
+    (if return-lost-crew
+        (return-lost-crew)
+        (dialog
+         (tr (s+ "<c:Shopkeeper:7>Welcome to my shop! Let me know if you see anything you like! "
+                 "(When done, use the START menu to return to your sky chart!)"))))
 
-  (setq on-dialog-closed on-shop-enter))
+    (setq on-dialog-closed on-shop-enter)))

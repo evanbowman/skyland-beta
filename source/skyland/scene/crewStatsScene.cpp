@@ -232,8 +232,13 @@ void CrewStatsScene::show_lost()
 
     // Looks like a rubber stamp.
     StringBuffer<32> title(" ");
-    title += lost.adopted() ? SYS_CSTR(crew_lost_dog_title)
-                            : SYS_CSTR(crew_lost_title);
+    if (lost.adopted()) {
+        title += SYS_CSTR(crew_lost_dog_title);
+    } else if (lost.left_behind()) {
+        title += SYS_CSTR(crew_lost_missing_title);
+    } else {
+        title += SYS_CSTR(crew_lost_title);
+    }
     title += " ";
     Text::print(title.c_str(),
                 {8, 3},
