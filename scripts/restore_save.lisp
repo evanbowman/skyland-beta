@@ -23,6 +23,11 @@
 
     (setq crew-lost (load 'crew-lost))
 
+    ;; Reserve the ids of lost crew, who may return later.
+    (foreach (lambda (info)
+               (chr-id (lookup 'id info) (lookup 'id info)))
+             crew-lost)
+
     ;; Older save files don't include adv-var-set.
     (when-let ((flags (load 'adv-var-set)))
       (setq adv-var-set flags))

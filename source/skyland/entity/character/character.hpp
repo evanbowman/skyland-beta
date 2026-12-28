@@ -119,10 +119,7 @@ public:
     }
 
 
-    void set_parent(Island* parent)
-    {
-        parent_ = parent;
-    }
+    void set_parent(Island* parent);
 
 
     void transported();
@@ -361,8 +358,13 @@ public:
     void record_loss();
 
 
+    // Record any crew still aboard the opponent's island. Call this when leaving
+    // a level.
+    static void record_crew_left_behind();
+
+
     // Rewinding a death.
-    static void undo_record_loss(CharacterId id);
+    void undo_record_loss();
 
 
     bool wants_to_chat() const;
@@ -397,7 +399,10 @@ private:
     u8 parent_near_ : 1 = 0;
     u8 repair_wb_ : 2 = 0;
     u8 loss_recorded_ : 1 = 0;
-    u8 unused_ : 2;
+    // Has been aboard the player's island. The player also owns the neutral
+    // characters that scripts place on the opponent's island.
+    u8 is_crew_ : 1 = 0;
+    u8 unused_ : 1;
 
     u8 icon_;
     u8 radiation_counter_ = 0;

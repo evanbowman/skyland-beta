@@ -212,6 +212,13 @@
 (chr-del (player) 1 14)
 (assert-eq (load-commentary "regression_test") nil)
 
+;; chr-id reserves an id, even if nobody has it.
+(chr-id 50 50)
+(assert-eq 51 (chr-new (player) 1 14 'neutral nil))
+(chr-id 51 20)
+(assert-eq (chrs (player)) '((1 14 (id . 20))))
+(chr-del (player) 1 14)
+
 (end-test)
 
 

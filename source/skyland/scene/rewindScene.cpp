@@ -1279,10 +1279,6 @@ ScenePtr RewindScene::update(Time)
         case time_stream::event::Type::character_died: {
             auto e = (time_stream::event::CharacterDied*)end;
 
-            if (e->owned_by_player_ and not e->is_replicant_) {
-                Character::undo_record_loss(e->id_.get());
-            }
-
             Island* island = resolve_island(e->near_);
 
             if (not island) {
@@ -1323,6 +1319,10 @@ ScenePtr RewindScene::update(Time)
                 chr->set_max_health(e->max_health_);
                 chr->__set_health(e->health_);
                 chr->stats().info_ = e->stats_;
+
+                if (e->owned_by_player_ and not is_replicant) {
+                    chr->undo_record_loss();
+                }
 
                 island->add_character(std::move(chr));
             }

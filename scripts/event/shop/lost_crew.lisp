@@ -68,7 +68,8 @@
                                        (tr "Place block (1x2):"))))
           (when xy
             (chr-del (opponent) (car xy) (cdr xy)))
-          (chr-new (player) x y 'neutral props))
+          ;; Quests look for their passengers by id.
+          (chr-id (chr-new (player) x y 'neutral props) (lookup 'id found)))
 
         (setq crew-lost (remove crew-lost found))
         (adventure-log-add (if dog 80 79) '())

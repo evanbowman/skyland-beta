@@ -165,6 +165,7 @@ Character::Character(Island* parent,
       icon_(0)
 {
     owner_is_player_ = owner == &APP.player();
+    is_crew_ = is_player_island(parent);
 
     grid_position_ = position;
     sprite_.set_texture_index(human_still);
@@ -191,6 +192,17 @@ Character::Character(Island* parent,
     superpinned_ = false;
 
     antisocial_ = rng::choice<10>(rng::utility_state);
+}
+
+
+
+void Character::set_parent(Island* parent)
+{
+    parent_ = parent;
+
+    if (is_player_island(parent)) {
+        is_crew_ = true;
+    }
 }
 
 
@@ -517,7 +529,7 @@ const char* Character::activity_name(Activity activity)
 void Character::record_loss()
 {
     if (APP.game_mode() not_eq App::GameMode::adventure or
-        owner() not_eq &APP.player() or is_replicant() or
+        owner() not_eq &APP.player() or not is_crew_ or is_replicant() or
         loss_recorded_) {
         return;
     }
@@ -553,7 +565,23 @@ void Character::record_loss()
 
 
 
-void Character::undo_record_loss(CharacterId id)
+void Character::record_crew_left_behind()
+{
+    APP.with_opponent_island([](Island& isle) {
+        for (auto& room : isle.rooms()) {
+            for (auto& chr : room->characters()) {
+                if (chr->alive()) {
+                    chr->set_cause_of_death(DamageSource::left_behind);
+                    chr->record_loss();
+                }
+            }
+        }
+    });
+}
+
+
+
+void Character::undo_record_loss()
 {
     if (APP.game_mode() not_eq App::GameMode::adventure) {
         return;
@@ -562,8 +590,9 @@ void Character::undo_record_loss(CharacterId id)
     auto lost = lisp::get_var("crew-lost");
     if (lost->type() == lisp::Value::Type::cons) {
         auto id_kvp = lost->cons().car()->cons().car();
-        if (lisp::to_integer(id_kvp->cons().cdr()) == id) {
+        if (lisp::to_integer(id_kvp->cons().cdr()) == id_) {
             lisp::set_var("crew-lost", lost->cons().cdr());
+            is_crew_ = true;
         }
     }
 }

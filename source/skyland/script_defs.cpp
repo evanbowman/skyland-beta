@@ -2051,8 +2051,8 @@ BINDING_TABLE({
 
           if (auto chr = Character::find_by_id(old_id).first) {
               chr->__assign_id(new_id);
-              Character::__rebase_ids(new_id + 1);
           }
+          Character::__rebase_ids(new_id + 1);
 
           return lisp::get_op(0);
       }}},

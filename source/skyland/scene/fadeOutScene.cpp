@@ -32,6 +32,8 @@ void FadeOutScene::enter(Scene& prev)
 {
     WorldScene::enter(prev);
     disable_ui();
+
+    Character::record_crew_left_behind();
 }
 
 
