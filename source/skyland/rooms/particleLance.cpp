@@ -12,6 +12,7 @@
 #include "particleLance.hpp"
 #include "platform/platform.hpp"
 #include "skyland/alloc_entity.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/exploTrail.hpp"
 #include "skyland/entity/misc/animatedEffect.hpp"
@@ -275,6 +276,8 @@ void ParticleLance::display(Platform::Screen& screen)
 
 void ParticleLance::project_damage(Health damage)
 {
+    DamageSource source(name());
+
     // NOTE: map is 16 wide, so for two islands, the max intersecting blocks
     // would be 32, I suppose minus the size of this room....
     Buffer<Room*, 32, false> rooms;

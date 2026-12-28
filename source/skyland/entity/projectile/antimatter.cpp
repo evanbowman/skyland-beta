@@ -17,6 +17,7 @@
 #include "skyland/entity/projectile/flak.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/annihilator.hpp"
 #include "skyland/rooms/bulkhead.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -50,6 +51,13 @@ Antimatter::Antimatter(const Vec2<Fixnum>& position,
 
 
 extern Sound sound_fizzle;
+
+
+
+const char* Antimatter::damage_source() const
+{
+    return Annihilator::name();
+}
 
 
 

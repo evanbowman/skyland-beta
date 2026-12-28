@@ -11,6 +11,7 @@
 
 #include "tnt.hpp"
 #include "skyland/splash.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/exploTrail.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
@@ -220,6 +221,8 @@ void Explosive::apply_damage(Health damage, const DamageConfiguration& conf)
 
 void Explosive::ignite(int range, Health damage, bool spread_fire)
 {
+    DamageSource source((*metaclass())->name());
+
     make_flak_smoke(center());
     make_flak_smoke(center());
 

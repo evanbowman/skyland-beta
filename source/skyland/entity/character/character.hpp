@@ -343,6 +343,19 @@ public:
     void record_stats();
 
 
+    void set_cause_of_death(const char* source);
+
+
+    // Add a dead crewmember to crew-lost, a lisp list with the most recent
+    // loss first. Replicants aren't recorded: there's no limit to how many the
+    // player can make.
+    void record_loss();
+
+
+    // Rewinding a death.
+    static void undo_record_loss(CharacterId id);
+
+
     bool wants_to_chat() const;
     void set_wants_to_chat(bool status);
 
@@ -374,7 +387,8 @@ private:
     u8 owner_is_player_ : 1 = 0;
     u8 parent_near_ : 1 = 0;
     u8 repair_wb_ : 2 = 0;
-    u8 unused_ : 3;
+    u8 loss_recorded_ : 1 = 0;
+    u8 unused_ : 2;
 
     u8 icon_;
     u8 radiation_counter_ = 0;

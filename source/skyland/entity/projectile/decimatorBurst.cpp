@@ -55,6 +55,13 @@ DecimatorBurst::DecimatorBurst(const Vec2<Fixnum>& position,
 
 
 
+const char* DecimatorBurst::damage_source() const
+{
+    return Decimator::name();
+}
+
+
+
 void DecimatorBurst::update(Time delta)
 {
     auto pos = sprite_.get_position();

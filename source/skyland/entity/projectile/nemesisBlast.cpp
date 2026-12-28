@@ -19,6 +19,7 @@
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
 #include "skyland/rooms/forcefield.hpp"
+#include "skyland/rooms/nemesis.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/sound.hpp"
 #include "skyland/timeStreamEvent.hpp"
@@ -48,6 +49,13 @@ NemesisBlast::NemesisBlast(const Vec2<Fixnum>& position,
     static const Float speed = 0.00018f;
     auto step = direction(fvec(position), fvec(target)) * speed;
     step_vector_ = Vec2<Fixnum>{Fixnum(step.x), Fixnum(step.y)};
+}
+
+
+
+const char* NemesisBlast::damage_source() const
+{
+    return Nemesis::name();
 }
 
 

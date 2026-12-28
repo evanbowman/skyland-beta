@@ -28,6 +28,7 @@
 #include "sandboxResetScene.hpp"
 #include "scriptHookScene.hpp"
 #include "selectChallengeScene.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/network.hpp"
@@ -269,6 +270,25 @@ redden_shader(ShaderPalette p, ColorConstant k, int var, int index)
 
 
     return result.hex();
+}
+
+
+
+// The rooms of a sinking island are cleared once it scrolls offscreen, so call
+// this before the island sinks. Someone recorded here may still die onboard, but
+// record_loss() only records a character once.
+static void record_crew_left_behind()
+{
+    APP.with_opponent_island([](Island& isle) {
+        for (auto& room : isle.rooms()) {
+            for (auto& chr : room->characters()) {
+                if (chr->alive()) {
+                    chr->set_cause_of_death(DamageSource::left_behind);
+                    chr->record_loss();
+                }
+            }
+        }
+    });
 }
 
 
@@ -562,6 +582,7 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
 
     case AnimState::begin_fade: {
         if (opponent_defeated) {
+            record_crew_left_behind();
             invoke_hook("on-victory");
         }
         anim_state_ = AnimState::begin_fade2;
@@ -665,7 +686,8 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
             room->unset_target();
         }
 
-        if (is_player_island(island_)) {
+        if (opponent_defeated) {
+            record_crew_left_behind();
             invoke_hook("on-victory");
 
             for (auto& room : APP.player_island().rooms()) {

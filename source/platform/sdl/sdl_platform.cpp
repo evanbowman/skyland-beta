@@ -3827,8 +3827,12 @@ void Platform::load_overlay_chunk(TileDesc dst,
             std::string full_path = resource_path() + "images" +
                                     PATH_DELIMITER + image_file + ".png";
 
-            source_surface = load_png_with_stb(
-                full_path, image_file, ShaderPalette::overlay);
+            source_surface =
+                load_png_with_stb(full_path,
+                                  image_file,
+                                  str_eq(image_file, "character_art")
+                                      ? ShaderPalette::character_art
+                                      : ShaderPalette::overlay);
             if (!source_surface) {
                 error(
                     format("load_overlay_chunk: Failed to load %", image_file));
@@ -4895,9 +4899,17 @@ contrast_shader(ShaderPalette palette, ColorConstant k, int arg, int index)
 
 
 
-ColorConstant grayscale_shader(int palette, ColorConstant k, int arg)
+ColorConstant
+grayscale_shader(ShaderPalette palette, ColorConstant k, int arg, int index)
 {
-    return k; // TODO
+    const auto c = color_to_sdl(k);
+    const int gray = (77 * c.r + 150 * c.g + 29 * c.b) >> 8;
+
+    auto mix = [&](int channel) {
+        return (channel * (255 - arg) + gray * arg) / 255;
+    };
+
+    return (ColorConstant)((mix(c.r) << 16) | (mix(c.g) << 8) | mix(c.b));
 }
 
 
@@ -6010,6 +6022,13 @@ Platform::Screen::Screen() : userdata_(nullptr)
 void Platform::Screen::set_shader(Shader shader)
 {
     current_shader = shader;
+
+    // Colors are baked in when loading the image.
+    auto art = overlay_source_cache.find("character_art");
+    if (art not_eq overlay_source_cache.end()) {
+        SDL_FreeSurface(art->second);
+        overlay_source_cache.erase(art);
+    }
 }
 
 

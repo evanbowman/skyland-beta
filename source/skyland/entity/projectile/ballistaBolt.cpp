@@ -12,6 +12,7 @@
 #include "skyland/splash.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/ballista.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
 #include "skyland/sound.hpp"
@@ -27,6 +28,13 @@ namespace skyland
 extern Sound sound_impact;
 SHARED_VARIABLE(ballista_damage);
 SHARED_VARIABLE(ballista_splash_damage);
+
+
+
+const char* BallistaBolt::damage_source() const
+{
+    return Ballista::name();
+}
 
 
 

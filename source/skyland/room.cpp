@@ -11,6 +11,8 @@
 
 #include "room.hpp"
 #include "splash.hpp"
+#include "damageSource.hpp"
+#include "ext_workram_data.hpp"
 #include "globals.hpp"
 #include "island.hpp"
 #include "platform/platform.hpp"
@@ -905,6 +907,10 @@ void Room::set_shielded(bool shielded)
 
 
 
+EXT_WORKRAM_DATA const char* DamageSource::current_ = nullptr;
+
+
+
 extern SharedVariable deflector_shield_strength;
 
 
@@ -973,6 +979,12 @@ void Room::apply_damage(Health damage, const DamageConfiguration& conf)
         not conf.bypass_remote_authority_ and
         parent_ == APP.opponent_island() and network::versus_authority()) {
         health_ = 1;
+    }
+
+    if (health_ == 0 and prev_health > 0) {
+        for (auto& chr : characters()) {
+            chr->set_cause_of_death(DamageSource::current());
+        }
     }
 
     set_injured();

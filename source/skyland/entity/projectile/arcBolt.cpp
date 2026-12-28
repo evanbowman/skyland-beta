@@ -14,6 +14,7 @@
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/arcGun.hpp"
 #include "skyland/rooms/forcefield.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -73,6 +74,13 @@ ArcBolt::ArcBolt(const Vec2<Fixnum>& position,
     static const Float speed = 0.00011f;
     auto step = rotate({1, 0}, dir) * speed;
     step_vector_ = Vec2<Fixnum>{Fixnum(step.x), Fixnum(step.y)};
+}
+
+
+
+const char* ArcBolt::damage_source() const
+{
+    return ArcGun::name();
 }
 
 

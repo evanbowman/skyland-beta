@@ -1167,10 +1167,15 @@ static int shader_argument = 0;
 
 
 
+static void init_character_art_palette();
+
+
+
 void Platform::Screen::set_shader(Shader shader)
 {
     ::shader = shader;
     set_shader_argument(0);
+    init_character_art_palette();
 }
 
 
@@ -7299,6 +7304,21 @@ void CpuFastSet(const void* source, void* dest, u32 mode)
 
 
 
+static void init_character_art_palette()
+{
+    // FIXME!!! handle this dynamically, rather than reserving a specific
+    // palette...
+    for (auto& info : overlay_textures) {
+        if (str_eq(info.name_, "character_art")) {
+            init_palette(info.palette_data_,
+                         &MEM_BG_PALETTE[10 * 16],
+                         ShaderPalette::character_art);
+        }
+    }
+}
+
+
+
 void setup_hardcoded_palettes()
 {
     // NOTE: these colors were a custom hack I threw in during the GBA game jam,
@@ -7334,18 +7354,7 @@ void setup_hardcoded_palettes()
             }
         }
     }
-    for (auto& info : overlay_textures) {
-        if (str_eq(info.name_, "character_art")) {
-            // FIXME!!! handle this dynamically, rather than reserving a
-            // specific palette...
-            for (int i = 0; i < 16; ++i) {
-                auto inp = Color::from_bgr_hex_555(info.palette_data_[i]);
-                agb_color_correction(inp);
-                auto c = inp.bgr_hex_555();
-                MEM_BG_PALETTE[(10 * 16) + i] = c;
-            }
-        }
-    }
+    init_character_art_palette();
 }
 
 

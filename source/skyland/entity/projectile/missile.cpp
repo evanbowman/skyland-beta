@@ -18,6 +18,7 @@
 #include "skyland/entity/projectile/flak.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/clumpBomb.hpp"
 #include "skyland/rooms/forcefield.hpp"
 #include "skyland/rooms/missileSilo.hpp"
 #include "skyland/rooms/rocketSilo.hpp"
@@ -65,6 +66,13 @@ Fixnum Missile::fall_speed()
     } else {
         return 0.00041_fixed;
     }
+}
+
+
+
+const char* Missile::damage_source() const
+{
+    return MissileSilo::name();
 }
 
 
@@ -392,6 +400,13 @@ SHARED_VARIABLE(rocket_bomb_splash_damage);
 
 
 
+const char* RocketBomb::damage_source() const
+{
+    return RocketSilo::name();
+}
+
+
+
 void RocketBomb::burst(const Vec2<Fixnum>& position, Room& origin_room)
 {
     int grid_x_start = origin_room.position().x;
@@ -486,6 +501,13 @@ void RocketBomb::on_destroy()
     kill();
     APP.camera()->shake(18);
     big_explosion(sprite_.get_position());
+}
+
+
+
+const char* ClumpMissile::damage_source() const
+{
+    return ClumpBomb::name();
 }
 
 
@@ -629,6 +651,13 @@ void ClumpMissile::on_destroy()
     kill();
     APP.camera()->shake(18);
     big_explosion(sprite_.get_position());
+}
+
+
+
+const char* AtomicMissile::damage_source() const
+{
+    return Warhead::name();
 }
 
 

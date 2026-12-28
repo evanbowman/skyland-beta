@@ -55,6 +55,9 @@ public:
     void on_collision(Room&, Vec2<u8> origin) override;
 
 
+    const char* damage_source() const override;
+
+
     void on_collision(Entity&) override;
 
 

@@ -50,6 +50,9 @@ public:
     void on_collision(Room&, Vec2<u8> origin) override;
 
 
+    const char* damage_source() const override;
+
+
     void set_step_vector(const Vec2<Fixnum>& val)
     {
         step_vector_ = val;

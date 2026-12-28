@@ -11,6 +11,7 @@
 
 #include "island.hpp"
 #include "alloc_entity.hpp"
+#include "damageSource.hpp"
 #include "entity/explosion/explosion.hpp"
 #include "entity/misc/smokePuff.hpp"
 #include "entity/projectile/projectile.hpp"
@@ -632,6 +633,7 @@ void Island::FireState::update(Island& island, Time delta)
                             RoomProperties::fireproof) {
                             island.fire_extinguish({x, y});
                         } else {
+                            DamageSource source(DamageSource::fire);
                             room->burn_damage(2);
 
                             auto try_spread = [&](u8 x, u8 y) {
@@ -845,6 +847,7 @@ void Island::update(Time dt)
                 lisp::pop_op(); // result
             }
         }
+        c.record_loss();
         c.finalize();
         time_stream::event::CharacterDied e;
         e.x_ = c.grid_position().x;
@@ -1413,6 +1416,8 @@ void Island::test_collision(Entity& entity)
     if (not island_hitbox.overlapping(entity.hitbox())) {
         return;
     }
+
+    DamageSource source(entity.damage_source());
 
     // Calculate the position of the entity in terms of the island's grid
     // coordinates.

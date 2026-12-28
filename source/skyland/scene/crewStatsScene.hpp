@@ -55,7 +55,25 @@ private:
         icon_select,
     } state_ = State::regular;
 
+    int lost_count_ = 0;
+
+
+    int page_count() const
+    {
+        return chrs_.size() + lost_count_;
+    }
+
+
+    // Pages for deceased crew follow the pages for living crew.
+    bool showing_lost() const
+    {
+        return page_index_ >= (int)chrs_.size();
+    }
+
+
     void show_page();
+    void show_stats(Character& chr);
+    void show_lost();
 };
 
 

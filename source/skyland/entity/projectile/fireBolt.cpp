@@ -15,6 +15,7 @@
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
+#include "skyland/rooms/fireCharge.hpp"
 #include "skyland/rooms/forcefield.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -59,6 +60,13 @@ FireBolt::FireBolt(const Vec2<Fixnum>& position,
         sprite_.set_texture_index(87);
         sprite_.set_rotation(1500 * dir.y);
     }
+}
+
+
+
+const char* FireBolt::damage_source() const
+{
+    return FireCharge::name();
 }
 
 

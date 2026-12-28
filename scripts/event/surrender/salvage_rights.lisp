@@ -43,5 +43,7 @@
                (setq cnt (decr cnt))
                (+= taken 1)))))))
     (await (dialog* (format (tr "Accepted surrender, and acquired % blocks!") taken)))
+    ;; on-victory would log a destroyed vessel, and the full payout.
+    (setq on-victory nil)
     (adventure-log-add 62 '())
     (exit 2)))

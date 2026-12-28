@@ -21,6 +21,8 @@
                             (load 'adventure-log)
                             '()))
 
+    (setq crew-lost (load 'crew-lost))
+
     (wg-nav-path-set (load 'nav))
 
     (when (> (load 'save-protocol) 2)

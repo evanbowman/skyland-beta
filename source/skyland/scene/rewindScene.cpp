@@ -1279,6 +1279,10 @@ ScenePtr RewindScene::update(Time)
         case time_stream::event::Type::character_died: {
             auto e = (time_stream::event::CharacterDied*)end;
 
+            if (e->owned_by_player_ and not e->is_replicant_) {
+                Character::undo_record_loss(e->id_.get());
+            }
+
             Island* island = resolve_island(e->near_);
 
             if (not island) {

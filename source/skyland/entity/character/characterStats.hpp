@@ -77,6 +77,8 @@ struct CompleteCharacterStats
 
     FavoriteRoomInfo current_room_;
     FavoriteRoomInfo highest_room_[3];
+
+    const char* cause_of_death_;
 };
 
 

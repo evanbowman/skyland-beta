@@ -389,6 +389,32 @@
 
 
 
+(begin-test "rinfo")
+
+;; As with crew-lost, below, this also adds the names to lisp_symtab.dat.
+(assert-eq '(wall weapon factory power misc decoration)
+           (map (lambda (block)
+                  (rinfo 'category block))
+                '(hull cannon workshop power-core infirmary shrubbery)))
+
+(end-test)
+
+
+
+(begin-test "crew-lost")
+
+;; The engine creates these symbols when a crewmember dies. Naming them here
+;; adds them to lisp_symtab.dat, so that they don't cause the interpreter to
+;; allocate a string intern table.
+(foreach (lambda (sym)
+           (assert-v (symbol? sym)))
+         '(crew-lost race icon cause
+           fire human goblin sylph dust-storm left-behind))
+
+(end-test)
+
+
+
 (begin-test "misc")
 
 (coins-set 55)

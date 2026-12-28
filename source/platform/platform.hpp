@@ -54,6 +54,7 @@ enum class ShaderPalette {
     tile0 = 0,
     overlay = 1,
     tile1 = 2,
+    character_art = 10,
     background = 11,
     spritesheet = 16,
 };

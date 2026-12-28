@@ -17,6 +17,8 @@
             'neutral
             (list (cons 'race 1)
                   (cons 'icon (sample '(18 35 36 37 41)))))
+   ;; on-victory would log a destroyed vessel, and the full payout.
+   (setq on-victory nil)
    (adventure-log-add 51 '())
    (dialog (tr "One of the goblins joined your crew!"))
    (hostile-pickup-cart 8

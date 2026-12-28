@@ -102,6 +102,13 @@ public:
     }
 
 
+    // See damageSource.hpp
+    virtual const char* damage_source() const
+    {
+        return nullptr;
+    }
+
+
     void kill()
     {
         health_ = 0;

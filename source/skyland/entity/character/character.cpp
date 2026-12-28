@@ -12,6 +12,7 @@
 #include "character.hpp"
 #include "script/lisp.hpp"
 #include "script/listBuilder.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/misc/smokeParticle.hpp"
 #include "skyland/island.hpp"
 #include "skyland/network.hpp"
@@ -441,6 +442,60 @@ void Character::record_stats()
     e.id_.set(id());
     e.prev_stats_ = stats_->info_;
     APP.push_time_stream(e);
+}
+
+
+
+void Character::set_cause_of_death(const char* source)
+{
+    stats_->cause_of_death_ = source;
+}
+
+
+
+void Character::record_loss()
+{
+    if (APP.game_mode() not_eq App::GameMode::adventure or
+        owner() not_eq &APP.player() or is_replicant() or
+        loss_recorded_) {
+        return;
+    }
+
+    loss_recorded_ = true;
+
+    using namespace lisp;
+
+    ListBuilder info;
+    info.push_back(L_CONS(L_SYM("id"), L_INT(id())));
+    if (auto race = (int)get_race()) {
+        info.push_back(L_CONS(L_SYM("race"), L_INT(race)));
+    }
+    if (auto icon = get_icon()) {
+        info.push_back(L_CONS(L_SYM("icon"), L_INT(icon)));
+    }
+    if (auto cause = stats_->cause_of_death_) {
+        info.push_back(L_CONS(L_SYM("cause"), L_SYM(cause)));
+    }
+
+    Protected lost(L_CONS(info.result(), get_var("crew-lost")));
+    set_var("crew-lost", lost);
+}
+
+
+
+void Character::undo_record_loss(CharacterId id)
+{
+    if (APP.game_mode() not_eq App::GameMode::adventure) {
+        return;
+    }
+
+    auto lost = lisp::get_var("crew-lost");
+    if (lost->type() == lisp::Value::Type::cons) {
+        auto id_kvp = lost->cons().car()->cons().car();
+        if (lisp::to_integer(id_kvp->cons().cdr()) == id) {
+            lisp::set_var("crew-lost", lost->cons().cdr());
+        }
+    }
 }
 
 
@@ -1067,6 +1122,27 @@ lisp::Value* Character::serialize()
 
 
 
+static const char* melee_damage_source(Character::Race race)
+{
+    switch (race) {
+    case Character::Race::default_race:
+    case Character::Race::hostile_human:
+        return DamageSource::human;
+
+    case Character::Race::goblin:
+        return DamageSource::goblin;
+
+    case Character::Race::sylph:
+        return DamageSource::sylph;
+
+    case Character::Race::dog:
+        break;
+    }
+    return nullptr;
+}
+
+
+
 void Character::update_attack(Time delta)
 {
     auto o = parent_->visual_origin();
@@ -1092,6 +1168,7 @@ void Character::update_attack(Time delta)
         };
 
         if (auto chr = get_opponent()) {
+            DamageSource source(melee_damage_source(get_race()));
             chr->apply_damage(4);
             if (get_race() == Race::dog) {
                 // Dog deals some extra damage.
@@ -1403,6 +1480,10 @@ void Character::apply_damage(Health damage)
     if (health_ == 0 and prev_health > 0 and not owner_is_player_ and
         network::versus_authority()) {
         health_ = 1;
+    }
+
+    if (health_ == 0 and prev_health > 0) {
+        set_cause_of_death(DamageSource::current());
     }
 }
 

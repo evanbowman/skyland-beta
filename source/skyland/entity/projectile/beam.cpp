@@ -18,6 +18,7 @@
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/beamGun.hpp"
 #include "skyland/rooms/cannon.hpp"
 #include "skyland/rooms/forcefield.hpp"
 #include "skyland/sharedVariable.hpp"
@@ -67,6 +68,13 @@ Beam::Beam(const Vec2<Fixnum>& position,
     if (source == &player_island()) {
         sprite_.set_palette(2);
     }
+}
+
+
+
+const char* Beam::damage_source() const
+{
+    return BeamGun::name();
 }
 
 

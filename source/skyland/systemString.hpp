@@ -906,6 +906,12 @@ enum class SystemString {
 
     choose_language,
 
+    crew_lost_title,
+    crew_lost_killed_by,
+    crew_lost_fire,
+    crew_lost_left_behind,
+    crew_lost_unknown,
+
     count,
 };
 

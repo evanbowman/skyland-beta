@@ -26,6 +26,7 @@
  'qids
  'quests
  'adventure-log
+ 'crew-lost
  'shop-items
  'zone-shop-items
  'qvar

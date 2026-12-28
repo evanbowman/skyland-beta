@@ -16,6 +16,7 @@
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/bulkhead.hpp"
+#include "skyland/rooms/ionCannon.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/sound.hpp"
@@ -56,6 +57,13 @@ IonBurst::IonBurst(const Vec2<Fixnum>& position,
 
 
 Sound sound_fizzle("fizzle");
+
+
+
+const char* IonBurst::damage_source() const
+{
+    return IonCannon::name();
+}
 
 
 
