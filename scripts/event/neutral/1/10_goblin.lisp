@@ -47,6 +47,7 @@
   (dialog-opts-reset)
 
   (let ((opty (lambda ()
+                (adventure-log-add 88 '())
                 (opponent-mode 'hostile)
                 (score-add 10000)
                 (dialog (tr "<c:Goblin:2> You think you can fight usss?! Hah!!"))
@@ -66,6 +67,7 @@
                                  '((race . 0) (icon . 5)))))
                   (setq on-dialog-closed nil))))
         (optn (lambda ()
+                (adventure-log-add 89 '())
                 (dialog (tr "<c:Goblin:2> HAAHAH! You made the right choice, not helping those nasssty humansss!"))
                 (defn on-dialog-closed ()
                   (setq on-dialog-closed exit)

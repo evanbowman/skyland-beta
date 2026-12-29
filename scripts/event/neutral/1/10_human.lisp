@@ -41,6 +41,7 @@
 
 
 (defn/temp defend-villagers ()
+  (adventure-log-add 88 '())
   (opponent-mode 'hostile)
   (await (dialog* (tr "<c:Goblin:2>You think you can fight usss?! Hah!!")))
   (when (not (chr-slots (player)))
@@ -59,6 +60,7 @@
 
 
 (defn/temp decline ()
+  (adventure-log-add 89 '())
   (await (dialog* (tr "The goblins resume their attack. <B:0> ")
                   (tr "Maybe you weren't strong enough to face them anyway…")))
   (exit))

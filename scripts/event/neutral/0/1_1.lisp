@@ -90,6 +90,7 @@
          ;; her...
          (setq on-room-destroyed nil))
         ('neutral
+         (adventure-log-add 83 '())
          (dialog-await (tr "Anvil Annie joined your crew!"))
          (exit)))
       (progn
@@ -175,5 +176,6 @@
           ('neutral
            (coins-add (* (coins-victory) 72/100))
            (score-add (* (coins-victory) 1/4))
+           (adventure-log-add 83 '())
            (dialog-await (tr "Anvil Annie joined your crew!"))
            (exit)))))))

@@ -44,6 +44,7 @@
                                         (rooms (player)))))))))
           (if (equal c 0)
               (progn
+                (adventure-log-add 84 '())
                 (dialog
                 (if (equal (faction) 'goblin)
                     (tr "<c:Farmer Ted:9>From the moment I saw you nasty goblins, I knew there was no hope.")

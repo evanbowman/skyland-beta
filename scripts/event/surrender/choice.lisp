@@ -32,4 +32,6 @@
            ((eval-file "/scripts/event/surrender/salvage_rights.lisp") tot)))))
 
 
-    (dialog-opts-push (format (tr "Unacceptable! (+%@)") (coins-victory)) (lambda ()))))
+    (dialog-opts-push (format (tr "Unacceptable! (+%@)") (coins-victory))
+                      (lambda ()
+                        (adventure-log-add 90 '())))))

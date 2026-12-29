@@ -110,4 +110,5 @@
 
 
 (defn on-dialog-declined ()
+  (adventure-log-add 61 '())
   (attack-player (tr "The station begins charging its weapons!")))

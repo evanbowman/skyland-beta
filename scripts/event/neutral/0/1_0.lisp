@@ -111,6 +111,7 @@
       (progn
         (setq on-room-destroyed nil)
         (opponent-mode 'neutral)
+        (adventure-log-add 82 '())
         (dialog-await (tr (s+ "<c:Redbeard:12>Alright, alright! You've bested me! I yield! "
                               "<B:0> You've disarmed the great Redbeard without sinking him - "
                               "not many can claim that. <B:0> "

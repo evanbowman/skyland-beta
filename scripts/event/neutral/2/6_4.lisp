@@ -46,6 +46,7 @@
         (chr-new (player) (caar sl) (cdar sl) 'neutral (cdr (cdr (car rem-list))))
         (setq rem-list (cdr rem-list))))
 
+    (adventure-log-add 86 '())
     (dialog (tr "<c:Sylph Archivist:21>A wise decision. Your fortress will be preserved in our archives, studied and honored. <B:0> May the winds favor your journey!"))
     (setq on-dialog-closed exit)))
 

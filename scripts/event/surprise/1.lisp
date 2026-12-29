@@ -19,6 +19,8 @@
 (opponent-init 7 'hostile)
 (clone-isle (player) (opponent))
 
+(adventure-log-add 87 '())
+
 (when (< (difficulty) difficulty-hard)
   (foreach (lambda (room)
              ;; Don't make the player fight a ship with atomic warheads unless
