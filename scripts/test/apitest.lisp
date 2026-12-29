@@ -229,6 +229,18 @@
                          "character_1"
                          "welcomes_9000"))
 
+(let ((file "/strings/english/character_repairman.ini")
+      (ids (lambda (remarks) (sort (map caar remarks) <))))
+  (assert-eq nil (log-remarks file nil 49))
+  ;; Stops at stop-id, and ignores repeats and entries without a remark.
+  (let ((found (log-remarks file '((56) (2 10 20) (23 900 3) (56) (49) (65)) 49)))
+    (assert-eq '(23 56) (ids found))
+    (assert-eq '(23 900 3) (caar (filter (lambda (r) (equal (caar r) 23)) found)))
+    (assert-v (string? (cdr (car found)))))
+  (assert-eq '(56 65) (ids (log-remarks file '((56) (49) (65)) nil)))
+  ;; Not every language has remarks.
+  (assert-eq nil (log-remarks "/strings/none/character_repairman.ini" '((56)) 49)))
+
 (assert-eq (property-match prop-workshop-required)
            '(forcefield radiator mycelium ion-cannon flak-gun annihilator
              manufactory power-core solar-cell backup-core overdrive-core

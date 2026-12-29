@@ -158,6 +158,26 @@
   (when-let ((message (load-commentary key)))
     (await (dialog* message))))
 
+;; Find what a character has to say about recent events. The [adv-log] section of
+;; a character's ini file holds remarks, keyed by adventure log entry id. Reads
+;; the log from the newest entry, up to the first entry with id stop-id (nil to
+;; read the whole log). Returns a list of (log-entry . remark), at most one for
+;; each id.
+(defn/c log-remarks ((file . string) log-entries stop-id)
+  (let ((path file)
+        (entries log-entries)
+        (stop stop-id)
+        (seen nil)
+        (found nil))
+    (while (and entries (not (equal (caar entries) stop)))
+      (let ((entry (car entries)))
+        (when (not (contains seen (car entry)))
+          (push seen (car entry))
+          (when-let ((text (read-ini path "adv-log" (string (car entry)))))
+            (push found (cons entry text)))))
+      (setq entries (cdr entries)))
+    found))
+
 (defn/c push-pending-event ((turns . int) (script . string))
   (push pending-events (cons turns script)))
 

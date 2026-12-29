@@ -8,7 +8,9 @@
   (let ((done ret))
     (lambda ()
       (let ((weapon-damage 0)
-            (hull-damage 0))
+            (hull-damage 0)
+            (entries adventure-log)
+            (remarks nil))
         (foreach (lambda (room)
                    (let ((damage (room-damage (player) (get room 1) (get room 2))))
                      (if (> damage 0)
@@ -17,8 +19,26 @@
                            ('weapon (+= weapon-damage damage))))))
                  (rooms (player)))
 
+        ;; Look for things to remark on, from between the previous shop visit and
+        ;; this one. Shop visits are log entry 49.
+        (while (and entries (not (equal (caar entries) 49)))
+          (setq entries (cdr entries)))
+        (when entries
+          (setq remarks
+                (filter (lambda (remark)
+                          (case (caar remark)
+                            (34 (equal (room-count (player) 'mycelium) 0))
+                            (44 (> (room-count (player) 'decimator) 0))
+                            (else true)))
+                        (log-remarks (format "/strings/%/character_repairman.ini" (lang))
+                                     (cdr entries)
+                                     49))))
+
         (dialog (tr "<c:Repairman:30>What a nice ship you have here... <B:0> ")
                 (tr "GAH! It's got dents all over it! <B:0>")
+                (if remarks
+                    (string " " (cdr (sample remarks)) " <B:0> ")
+                    "")
                 (tr "Let's see... <B:0>")
                 (if (> weapon-damage 0)
                     (format (tr "%@ to fix the damage to your weapons... <B:0>")
