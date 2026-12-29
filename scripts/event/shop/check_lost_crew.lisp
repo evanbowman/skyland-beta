@@ -18,7 +18,7 @@
        (dogs
         ((eval-file "/scripts/event/shop/lost_crew.lisp") (car dogs) true))
        ;; Anyone else, once per run.
-       ((and (not (adv-var-load 'lost-crew-rescued)) (chance 2))
+       ((and (not (adv-var-load 'lost-crew-rescued)) (chance 3))
         ;; The player recognizes crewmembers by icon.
         (let ((known (filter (lambda (info) (lookup 'icon info)) missing)))
           ((eval-file "/scripts/event/shop/lost_crew.lisp")
