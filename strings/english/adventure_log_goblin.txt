@@ -8,7 +8,7 @@ ressscued a cassstaway!
 found an abandoned wreck, but did not explore.
 found an abandoned wreck, found %!
 bought two % from some ssscavengers for %@!
-explored abandoned ruinsss, found %@
+explored abandoned ruinsss, found %@.
 met ssstinker redbeard, failed to bribe.
 met ssstinker redbeard, paid %@ toll.
 met ssstinker redbeard, refusssed to pay bribe.
@@ -34,7 +34,7 @@ goblin king attacked after bribe refusssed.
 island contaminated by infesssted cassstle.
 sscavenged %@ from infesssted isssle.
 donated core to village, +2 % and +3 crew!
-upgraded all hull to ssstaked hull!
+upgraded all hull to ssstacked hull!
 collected %@ from forsssaken town!
 encountered drone carrier...
 ressscued sssurvivor from wrecked ship!

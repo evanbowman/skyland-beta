@@ -114,42 +114,44 @@
 
 
 
-(let ((file (string "/strings/" (lang) "/shop_chat.txt")))
-  (let ((txt (file-get-line file (+ 1 (choice (file-line-count file))))))
-    (defn on-shop-enter ()
 
-      (let ((ret (this)))
+(defn on-shop-enter ()
 
-        (dialog (tr "<c:Shopkeeper:7>What would you like to do?"))
-        (setq on-dialog-closed nil)
+  (let ((ret (this)))
 
-        (dialog-opts-reset)
+    (dialog (tr "<c:Shopkeeper:7>What would you like to do?"))
+    (setq on-dialog-closed nil)
 
-        (dialog-opts-push (tr "shop")
+    (dialog-opts-reset)
+
+    (dialog-opts-push (tr "shop")
+                      (lambda ()
+                        (push-menu "item-shop" '())))
+
+    (if (rooms-damaged (player))
+        (dialog-opts-push
+         (tr "repair")
+         (lambda ()
+           (dialog (tr "<c:Shopkeeper:7>Let me have my repairman come over and assess the damages..."))
+           (setq on-dialog-closed (repairman ret)))))
+
+    (if (not (equal (faction) 'sylph))
+        (dialog-opts-push (tr "retune core")
                           (lambda ()
-                            (push-menu "item-shop" '())))
+                            (dialog (tr "<c:Shopkeeper:7>Core service, eh? Well... I've got this Sylph fellow who showed up last week. Bit odd, claims he can 'retune' your power matrix or some such..."))
+                            (setq on-dialog-closed (core-service ret)))))
 
-        (if (rooms-damaged (player))
-            (dialog-opts-push
-             (tr "repair")
-             (lambda ()
-               (dialog (tr "<c:Shopkeeper:7>Let me have my repairman come over and assess the damages..."))
-               (setq on-dialog-closed (repairman ret)))))
+    (dialog-opts-push (tr "chat")
+                      (lambda ()
+                        (case (dialog-await-choice (tr "<c:Shopkeeper:7>Chat about what?")
+                                                   (tr '("Any news?"
+                                                         "Recent events…"
+                                                         "back")))
+                          (0 (dialog-await (eval-file "/scripts/event/shop/chat_news.lisp")))
+                          (1 (dialog-await (eval-file "/scripts/event/shop/chat_log.lisp"))))
+                        (ret)))
 
-        (if (not (equal (faction) 'sylph))
-            (dialog-opts-push (tr "retune core")
-                              (lambda ()
-                                (dialog (tr "<c:Shopkeeper:7>Core service, eh? Well... I've got this Sylph fellow who showed up last week. Bit odd, claims he can 'retune' your power matrix or some such..."))
-                                (setq on-dialog-closed (core-service ret)))))
-
-        (dialog-opts-push (tr "chat")
-                          (lambda ()
-                            (dialog (tr "<c:Shopkeeper:7>One piece of news that I learned today is: ")
-                                    txt
-                                    (tr "<B:0> Interesting, huh?"))
-                            (setq on-dialog-closed ret)))
-
-        (dialog-opts-push (tr "back") (lambda () nil))))))
+    (dialog-opts-push (tr "back") (lambda () nil))))
 
 
 

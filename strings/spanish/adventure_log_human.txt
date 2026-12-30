@@ -8,10 +8,10 @@ __unused__
 hallado pecio abandonado, no se exploró.
 hallado pecio abandonado, ¡encontrado %!
 ¡comprados dos % a comerciantes por %@!
-exploradas ruinas abandonadas, hallados %@
+exploradas ruinas abandonadas, hallados %@.
 encuentro con pirata barbarroja, soborno fallido.
 encuentro con pirata barbarroja, pagados %@.
-encuentro con pirata barbarroja, soborno rechazado
+encuentro con pirata barbarroja, soborno rechazado.
 ¡rescatada una huérfana! ¡se unió a la tripulación!
 ¡aceptada misión de entrega del puesto mercante!
 ¡aceptada misteriosa tarea del hombre plátano!
@@ -33,9 +33,9 @@ pagados %@ al rey goblin.
 rey goblin atacó tras rechazar soborno.
 isla contaminada por castillo infestado.
 recuperados %@ de isla infestada.
-núcleo donado a aldea, +2 % y +3 tripulantes!
+¡núcleo donado a aldea, +2 % y +3 tripulantes!
 ¡todo el casco mejorado a casco apilado!
-recogidos %@ de pueblo abandonado!
+¡recogidos %@ de pueblo abandonado!
 encontrado portadrones...
 ¡rescatado superviviente de nave destruida!
 ¡superviviente feral de nave atacó!

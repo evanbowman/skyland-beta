@@ -34,7 +34,7 @@ goblin king attacked after bribe refused.
 island contaminated by infested castle.
 scavenged %@ from infested isle.
 donated core to village, +2 % and +3 crew!
-upgraded all hull to staked hull!
+upgraded all hull to stacked hull!
 collected %@ from forsaken town!
 encountered drone carrier...
 rescued survivor from wrecked ship!
