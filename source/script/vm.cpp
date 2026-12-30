@@ -1103,6 +1103,13 @@ TOP:
             break;
         }
 
+        case Arg0Arg1::op(): {
+            read<Arg0Arg1>(*vm_ctx->code_, vm_ctx->pc_);
+            push_op(get_arg(0));
+            push_op(get_arg(1));
+            break;
+        }
+
         case Arg2::op(): {
             read<Arg2>(*vm_ctx->code_, vm_ctx->pc_);
             push_op(get_arg(2));

@@ -1753,6 +1753,21 @@ struct DestructureAssertList
 };
 
 
+struct Arg0Arg1
+{
+    Header header_;
+
+    static const char* name()
+    {
+        return "ARG0/ARG1";
+    }
+
+    static constexpr Opcode op()
+    {
+        return 115;
+    }
+};
+
 
 void disassemble(ScratchBuffer* code_buffer,
                  s32 start_offset,

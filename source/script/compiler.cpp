@@ -1216,6 +1216,11 @@ public:
                         ScratchBuffer& code_buffer,
                         Buffer<int, 128>& targets)
     {
+        // When full, targets may be missing, so assume the worst.
+        if (targets.full()) {
+            return true;
+        }
+
         int abs = (int)((u8*)inst - (u8*)code_buffer.data_);
         for (auto& t : targets) {
             if (t == abs)
@@ -1223,12 +1228,213 @@ public:
         }
         return false;
     }
+
+
+    // If a jump lands on code that pushes nil, only to pop or branch on it, find
+    // the offset where execution would end up, with the stack unchanged.
+    int thread_jump(ScratchBuffer& code_buffer, int scope_start, int offset)
+    {
+        using namespace instruction;
+
+        int pos = scope_start + offset;
+        int result = offset;
+        bool has_nil = false;
+
+        // NOTE: bounded, because jumps may form a cycle.
+        for (int i = 0; i < 16; ++i) {
+            auto inst = (Header*)(code_buffer.data_ + pos);
+            if (inst->op_ == SmallJump::op()) {
+                pos = scope_start + ((SmallJump*)inst)->offset_;
+            } else if (not has_nil and inst->op_ == PushNil::op()) {
+                has_nil = true;
+                pos += sizeof(PushNil);
+            } else if (has_nil and inst->op_ == Pop::op()) {
+                has_nil = false;
+                pos += sizeof(Pop);
+            } else if (has_nil and inst->op_ == SmallJumpIfFalse::op()) {
+                has_nil = false;
+                pos = scope_start + ((SmallJumpIfFalse*)inst)->offset_;
+            } else if (has_nil and inst->op_ == SmallJumpIfTrue::op()) {
+                has_nil = false;
+                pos += sizeof(SmallJumpIfTrue);
+            } else {
+                return result <= std::numeric_limits<u8>::max() ? result
+                                                                : offset;
+            }
+            if (not has_nil) {
+                result = pos - scope_start;
+            }
+        }
+        return offset;
+    }
+
+
+    // For an instruction that never falls through to the next one.
+    bool remove_unreachable_next(InstructionList& instructions,
+                                 ScratchBuffer& code_buffer,
+                                 int index,
+                                 JumpTargets& targets,
+                                 u32& code_size)
+    {
+        using namespace instruction;
+
+        auto next = instructions[index + 1];
+        if (is_jump_target(next, code_buffer, targets)) {
+            return false;
+        }
+
+        // NOTE: Ret and RetNil mark the end of a function, so they must stay.
+        switch (next->op_) {
+        case PushNil::op():
+        case Pop::op():
+        case Not::op():
+        case LexicalFramePop::op():
+        case EarlyRet::op():
+        case EarlyRetNil::op():
+            remove(instructions, code_buffer, next, code_size);
+            return true;
+
+        case SmallJump::op():
+        case SmallJumpIfFalse::op():
+        case SmallJumpIfTrue::op():
+            remove(instructions, code_buffer, (SmallJump*)next, code_size);
+            return true;
+
+        case Jump::op():
+            remove(instructions, code_buffer, (Jump*)next, code_size);
+            return true;
+
+        default:
+            return false;
+        }
+    }
 };
 
 
 
 class PeepholeOptimizer : public Optimizer
 {
+private:
+    // Whether the StoreReg at index is the first write to its register, and runs
+    // at most once per call.
+    bool is_initial_store(InstructionList& instructions,
+                          ScratchBuffer& code_buffer,
+                          u32 index,
+                          u32 scope_begin)
+    {
+        using namespace instruction;
+
+        auto position = [&](Header* inst) {
+            return (int)((u8*)inst - (u8*)code_buffer.data_);
+        };
+
+        const auto reg = ((StoreReg*)instructions[index])->reg_;
+        const int store_pos = position(instructions[index]);
+        const int scope_start = position(instructions[scope_begin]);
+
+        for (u32 i = scope_begin; i < index; ++i) {
+            auto inst = instructions[i];
+            if ((inst->op_ == StoreReg::op() or
+                 inst->op_ == StoreRegKeep::op()) and
+                ((StoreReg*)inst)->reg_ == reg) {
+                return false;
+            }
+        }
+
+        // A later jump to an earlier position means that we're in a loop.
+        int depth = 0;
+        for (u32 i = index + 1; i < instructions.size(); ++i) {
+            auto inst = instructions[i];
+            int target = store_pos;
+            switch (inst->op_) {
+            case PushLambda::op():
+                ++depth;
+                break;
+
+            case Ret::op():
+            case RetNil::op():
+                if (depth-- == 0) {
+                    return true;
+                }
+                break;
+
+            case Jump::op():
+                target = scope_start + ((Jump*)inst)->offset_.get();
+                break;
+
+            case JumpIfFalse::op():
+                target = scope_start + ((JumpIfFalse*)inst)->offset_.get();
+                break;
+
+            case SmallJump::op():
+                target = scope_start + ((SmallJump*)inst)->offset_;
+                break;
+
+            case SmallJumpIfFalse::op():
+            case SmallJumpIfTrue::op():
+                target = scope_start + ((SmallJumpIfFalse*)inst)->offset_;
+                break;
+
+            case SmallJumpNotEqual::op():
+                target = scope_start + ((SmallJumpNotEqual*)inst)->offset_;
+                break;
+            }
+            if (depth == 0 and target < store_pos) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+
+    // Reading a register that was never written gives nil, so a register's
+    // initial value needn't be stored if it's nil.
+    void remove_nil_initializers(InstructionList& instructions,
+                                 ScratchBuffer& code_buffer,
+                                 JumpTargets& targets,
+                                 u32& code_size)
+    {
+        using namespace instruction;
+
+        collect_jump_targets(instructions, code_buffer, targets);
+
+        Buffer<u32, 15> scopes;
+        scopes.push_back(0);
+
+        for (u32 i = 0; i + 1 < instructions.size(); ++i) {
+            auto inst = instructions[i];
+            auto next = instructions[i + 1];
+            switch (inst->op_) {
+            case PushLambda::op():
+                scopes.push_back(i + 1);
+                break;
+
+            case Ret::op():
+            case RetNil::op():
+                scopes.pop_back();
+                if (scopes.empty()) {
+                    return;
+                }
+                break;
+
+            case PushNil::op():
+                if (next->op_ == StoreReg::op() and
+                    not is_jump_target(next, code_buffer, targets) and
+                    is_initial_store(
+                        instructions, code_buffer, i + 1, scopes.back())) {
+                    remove(
+                        instructions, code_buffer, (StoreReg*)next, code_size);
+                    remove(
+                        instructions, code_buffer, (PushNil*)inst, code_size);
+                    collect_jump_targets(instructions, code_buffer, targets);
+                    --i;
+                }
+                break;
+            }
+        }
+    }
+
+
 public:
     u32 run(InstructionList& instructions,
             ScratchBuffer& code_buffer,
@@ -1354,7 +1560,8 @@ public:
             }
 
             case PushSmallInteger::op(): {
-                if (index > 0) {
+                if (index > 0 and
+                    not is_jump_target(inst, code_buffer, targets)) {
                     auto prev = instructions[index - 1];
                     if (prev->op_ == PushSmallInteger::op()) {
                         if (((PushSmallInteger*)prev)->value_ ==
@@ -1369,11 +1576,13 @@ public:
                                     code_size);
                             goto TOP;
                         }
-                    } else if (prev->op_ == Dup::op()) {
+                    } else if (prev->op_ == Dup::op() and
+                               not is_jump_target(prev, code_buffer, targets)) {
                         int backtrack = index - 2;
                         while (backtrack > 0) {
                             auto it = instructions[backtrack];
-                            if (it->op_ == Dup::op()) {
+                            if (it->op_ == Dup::op() and
+                                not is_jump_target(it, code_buffer, targets)) {
                                 --backtrack;
                             } else if (it->op_ == PushSmallInteger::op()) {
                                 if (((PushSmallInteger*)it)->value_ ==
@@ -1389,6 +1598,7 @@ public:
                                     // code_size -= sizeof(PushSmallInteger) - sizeof(Dup);
                                     goto TOP;
                                 }
+                                break;
                             } else {
                                 break;
                             }
@@ -1401,6 +1611,12 @@ public:
 
             case SmallJumpIfFalse::op(): {
                 SmallJumpIfFalse* jif = (SmallJumpIfFalse*)inst;
+                if (int offset = thread_jump(
+                        code_buffer, scope_stack[depth].start_, jif->offset_);
+                    offset not_eq jif->offset_) {
+                    jif->offset_ = offset;
+                    goto TOP;
+                }
                 int abs_target = scope_stack[depth].start_ + jif->offset_;
                 if (code_buffer.data_[abs_target] == RetNil::op() or
                     code_buffer.data_[abs_target] == EarlyRetNil::op()) {
@@ -1415,6 +1631,12 @@ public:
 
             case SmallJumpIfTrue::op(): {
                 SmallJumpIfTrue* jit = (SmallJumpIfTrue*)inst;
+                if (int offset = thread_jump(
+                        code_buffer, scope_stack[depth].start_, jit->offset_);
+                    offset not_eq jit->offset_) {
+                    jit->offset_ = offset;
+                    goto TOP;
+                }
                 int abs_target = scope_stack[depth].start_ + jit->offset_;
                 if (code_buffer.data_[abs_target] == RetNil::op() or
                     code_buffer.data_[abs_target] == EarlyRetNil::op()) {
@@ -1427,9 +1649,44 @@ public:
                 break;
             }
 
+            case SmallJumpNotEqual::op(): {
+                auto jne = (SmallJumpNotEqual*)inst;
+                if (int offset = thread_jump(
+                        code_buffer, scope_stack[depth].start_, jne->offset_);
+                    offset not_eq jne->offset_) {
+                    jne->offset_ = offset;
+                    goto TOP;
+                }
+                ++index;
+                break;
+            }
+
+            case EarlyRet::op():
+            case EarlyRetNil::op():
+                if (remove_unreachable_next(
+                        instructions, code_buffer, index, targets, code_size)) {
+                    goto TOP;
+                }
+                ++index;
+                break;
+
             case SmallJump::op(): {
                 SmallJump* sj = (SmallJump*)inst;
+                if (int offset = thread_jump(
+                        code_buffer, scope_stack[depth].start_, sj->offset_);
+                    offset not_eq sj->offset_) {
+                    sj->offset_ = offset;
+                    goto TOP;
+                }
                 int abs_target = scope_stack[depth].start_ + sj->offset_;
+                if (code_buffer.data_ + abs_target == (char*)(sj + 1)) {
+                    remove(instructions, code_buffer, sj, code_size);
+                    goto TOP;
+                }
+                if (remove_unreachable_next(
+                        instructions, code_buffer, index, targets, code_size)) {
+                    goto TOP;
+                }
                 if (code_buffer.data_[abs_target] == Ret::op() or
                     code_buffer.data_[abs_target] == EarlyRet::op()) {
                     // A jump to a return instruction can be replaced with a return
@@ -1456,7 +1713,8 @@ public:
             }
 
             case PushInteger::op(): {
-                if (index > 0) {
+                if (index > 0 and
+                    not is_jump_target(inst, code_buffer, targets)) {
                     auto prev = instructions[index - 1];
                     if (prev->op_ == PushInteger::op()) {
                         if (((PushInteger*)prev)->value_.get() ==
@@ -1471,11 +1729,13 @@ public:
                                     code_size);
                             goto TOP;
                         }
-                    } else if (prev->op_ == Dup::op()) {
+                    } else if (prev->op_ == Dup::op() and
+                               not is_jump_target(prev, code_buffer, targets)) {
                         int backtrack = index - 2;
                         while (backtrack > 0) {
                             auto it = instructions[backtrack];
-                            if (it->op_ == Dup::op()) {
+                            if (it->op_ == Dup::op() and
+                                not is_jump_target(it, code_buffer, targets)) {
                                 --backtrack;
                             } else if (it->op_ == PushInteger::op()) {
                                 if (((PushInteger*)it)->value_.get() ==
@@ -1490,6 +1750,7 @@ public:
                                             code_size);
                                     goto TOP;
                                 }
+                                break;
                             } else {
                                 break;
                             }
@@ -1567,6 +1828,7 @@ public:
                     ((PushNil*)inst)->header_.op_ = EarlyRetNil::op();
                     remove(
                         instructions, code_buffer, (EarlyRet*)next, code_size);
+                    goto TOP;
                 }
                 ++index;
                 break;
@@ -1710,7 +1972,7 @@ public:
                 auto instr = (IsEqual*)inst;
                 auto next = instructions[index + 1];
                 if (next->op_ == SmallJumpIfFalse::op() and
-                    not is_jump_target(inst, code_buffer, targets)) {
+                    not is_jump_target(next, code_buffer, targets)) {
                     static_assert(sizeof(SmallJumpNotEqual) ==
                                   sizeof(SmallJumpIfFalse));
                     next->op_ = SmallJumpNotEqual::op();
@@ -1804,7 +2066,9 @@ public:
             }
 
             case LoadVarS::op(): {
-                if (index + 1 < (int)instructions.size()) {
+                if (index + 1 < (int)instructions.size() and
+                    not is_jump_target(
+                        instructions[index + 1], code_buffer, targets)) {
                     auto next = instructions[index + 1];
                     switch (next->op_) {
                     case TailCall1::op():
@@ -1870,7 +2134,8 @@ public:
 
                     case MakePair::op(): {
                         auto n2 = instructions[index + 2];
-                        if (n2->op_ == SetVar::op()) {
+                        if (n2->op_ == SetVar::op() and
+                            not is_jump_target(n2, code_buffer, targets)) {
                             if (((LoadVarS*)inst)->symtab_index_.get() ==
                                 ((SetVar*)n2)->symtab_index_.get()) {
                                 auto cv = (ConsVar*)inst;
@@ -1899,6 +2164,18 @@ public:
                 break;
             }
 
+            case Arg0::op(): {
+                auto next = instructions[index + 1];
+                if (next->op_ == Arg1::op() and
+                    not is_jump_target(next, code_buffer, targets)) {
+                    inst->op_ = Arg0Arg1::op();
+                    remove(instructions, code_buffer, (Arg1*)next, code_size);
+                    goto TOP;
+                }
+                ++index;
+                break;
+            }
+
             default:
                 index++;
                 break;
@@ -1906,6 +2183,8 @@ public:
         }
 
     CLEANUP:
+        remove_nil_initializers(instructions, code_buffer, targets, code_size);
+
         struct RegisterMap
         {
             u8 reg_[256];

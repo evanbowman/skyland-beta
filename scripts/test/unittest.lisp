@@ -1359,6 +1359,132 @@
 (end-test)
 
 
+(begin-test "compiler optimizations")
+
+;; Check that a function gives the expected result, both before and after
+;; compiling it.
+(global 'assert-compiled)
+(setq assert-compiled
+      (lambda (expected fn . args)
+        (assert-eq expected (apply fn args))
+        (assert-eq expected (apply (compile fn) args))))
+
+;; A function call where the call instruction is a jump target.
+(let ((f (lambda (x) ((if x reverse length) '(1 2))))
+      (g (lambda (x) (cons 0 ((if x reverse length) '(1 2))))))
+  (assert-compiled '(2 1) f true)
+  (assert-compiled 2 f nil)
+  (assert-compiled '(0 2 1) g true)
+  (assert-compiled '(0 . 2) g nil))
+
+;; Same thing, for pushing to a global variable.
+(global 'compiler-test-var)
+(let ((f (lambda (x)
+           (setq compiler-test-var '(9))
+           (setq compiler-test-var (cons 1 (if x nil compiler-test-var)))
+           compiler-test-var)))
+  (assert-compiled '(1) f true)
+  (assert-compiled '(1 9) f nil))
+(unbind 'compiler-test-var)
+
+;; Merging instructions, where one of them is a jump target.
+(let ((f (lambda (x) (if (or x (equal 1 2)) 'y 'n)))
+      (g (lambda (x) (list (if x 7 5) 5)))
+      (h (lambda (x) (list 5 5 (if x 7 5) 5)))
+      (i (lambda (x) (list (if x 7 5000) 5000)))
+      (j (lambda (x) (list 5000 5000 (if x 7 5000) 5000))))
+  (assert-compiled 'y f true)
+  (assert-compiled 'n f nil)
+  (assert-compiled '(7 5) g true)
+  (assert-compiled '(5 5) g nil)
+  (assert-compiled '(5 5 7 5) h true)
+  (assert-compiled '(5 5 5 5) h nil)
+  (assert-compiled '(7 5000) i true)
+  (assert-compiled '(5000 5000) i nil)
+  (assert-compiled '(5000 5000 7 5000) j true)
+  (assert-compiled '(5000 5000 5000 5000) j nil))
+
+;; Repeated integers, followed by a different one.
+(assert-compiled '(1 5 5 6) (lambda () (list 1 5 5 6)))
+(assert-compiled '(1 500 500 600) (lambda () (list 1 500 500 600)))
+
+;; A variable initialized to nil needs to be reset by each loop iteration.
+(assert-compiled '(nil nil x)
+                 (lambda (n)
+                   (let ((i 0)
+                         (result nil))
+                     (while (< i n)
+                       (let ((tmp nil))
+                         (when (equal i 0)
+                           (setq tmp 'x))
+                         (setq result (cons tmp result)))
+                       (setq i (incr i)))
+                     result))
+                 3)
+
+(assert-compiled '(nil 5 nil)
+                 (lambda (n)
+                   (let ((a nil)
+                         (b n)
+                         (c nil))
+                     (list a b c)))
+                 5)
+
+;; Jumps through nested conditions.
+(let ((f (lambda (a b c)
+           (let ((n 0))
+             (when (and a (not (equal b 2)))
+               (when b
+                 (when c
+                   (setq n (+ n 1)))
+                 (setq n (+ n 10)))
+               (setq n (+ n 100)))
+             n))))
+  (assert-compiled 0 f nil 1 1)
+  (assert-compiled 0 f 1 2 1)
+  (assert-compiled 100 f 1 nil 1)
+  (assert-compiled 110 f 1 1 nil)
+  (assert-compiled 111 f 1 1 1))
+
+(assert-compiled '(3 2)
+                 (lambda (lat stop)
+                   (let ((iter lat)
+                         (result nil))
+                     (while (and iter (not (equal (car iter) stop)))
+                       (when (> (car iter) 1)
+                         (setq result (cons (car iter) result)))
+                       (setq iter (cdr iter)))
+                     result))
+                 '(1 2 3 4 5)
+                 4)
+
+(assert-compiled '(1 (2) 3 (4))
+                 (lambda (v)
+                   (list (caar v) (cdar v) (cadr v) (cddr v)))
+                 '((1 2) 3 4))
+(assert-v (error? ((compile (lambda (v) (caar v))) '(1))))
+(assert-v (error? ((compile (lambda (v) (cddr v))) '(1))))
+(assert-compiled nil (lambda (v) (caar v)) nil)
+(assert-compiled nil (lambda (v) (cadr v)) nil)
+(assert-compiled nil (lambda (v) (cddr v)) nil)
+
+;; A function with more jumps than the optimizer can keep track of.
+(let ((elem '(lambda (z) (list (if z 1 nil) z))))
+  (let ((row (cons 'list (map (lambda (n) elem) (range 10)))))
+    (let ((f (compile (eval (list 'lambda nil
+                                  (cons 'list (map (lambda (n) row) (range 8))))))))
+      (foreach (lambda (fns)
+                 (foreach (lambda (g)
+                            (assert-eq '(nil nil) (g nil))
+                            (assert-eq '(1 2) (g 2)))
+                          fns))
+               (f)))))
+
+(unbind 'assert-compiled)
+
+(end-test)
+
+
 (begin-test "string to int")
 
 (assert-eq 42 (int "42"))

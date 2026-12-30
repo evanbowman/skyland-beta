@@ -1221,10 +1221,14 @@ lisp::Value* Character::serialize()
 
 
 
-static const char* melee_damage_source(Character::Race race)
+static const char* melee_damage_source(const Character& chr)
 {
-    switch (race) {
+    switch (chr.get_race()) {
     case Character::Race::default_race:
+        // The default race depends on the owner: enemies are goblins.
+        return chr.owner() == &APP.player() ? DamageSource::human
+                                            : DamageSource::goblin;
+
     case Character::Race::hostile_human:
         return DamageSource::human;
 
@@ -1267,7 +1271,7 @@ void Character::update_attack(Time delta)
         };
 
         if (auto chr = get_opponent()) {
-            DamageSource source(melee_damage_source(get_race()));
+            DamageSource source(melee_damage_source(*this));
             chr->apply_damage(4);
             if (get_race() == Race::dog) {
                 // Dog deals some extra damage.
