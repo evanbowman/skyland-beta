@@ -776,7 +776,8 @@ elseif(WIN32)
 
   set(SHARED_COMPILE_OPTIONS
     /W2
-    /utf-8)
+    /utf-8
+    /MP)
 
 endif()
 

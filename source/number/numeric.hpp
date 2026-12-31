@@ -12,7 +12,11 @@
 #pragma once
 
 #include "int.h"
-#if defined(__has_include)
+#if defined(_MSC_VER)
+// MSVC only defines the alternative tokens (and, or, not) as macros via
+// iso646.h, unless building with /permissive-.
+#  include <iso646.h>
+#elif defined(__has_include)
 #  if __has_include(<version>)
 #    include <version>
 #  else
