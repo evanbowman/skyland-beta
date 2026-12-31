@@ -13,11 +13,13 @@
 #include "skyland/alloc_entity.hpp"
 #include "skyland/minimap.hpp"
 #include "skyland/entity/drones/droneMeta.hpp"
+#include "skyland/entity/misc/emote.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/bulkhead.hpp"
 #include "skyland/rooms/droneBay.hpp"
 #include "skyland/rooms/tnt.hpp"
 #include "skyland/rooms/transporter.hpp"
+#include "skyland/scene/upgradePromptScene.hpp"
 #include "skyland/skyland.hpp"
 #include "version.hpp"
 
@@ -84,6 +86,37 @@ static u8 invert_axis(u8 x_coord)
     // size between games, and players are not allowed to build terrain in
     // multiplayer mode.
     return (APP.player_island().terrain().size() - 1) - x_coord;
+}
+
+
+
+static constexpr const int flag_pixel_count =
+    FlagPixels::width * FlagPixels::height;
+static constexpr const int flag_chunk_pixels = 8;
+static constexpr const int flag_chunk_count =
+    (flag_pixel_count + flag_chunk_pixels - 1) / flag_chunk_pixels;
+
+
+
+static void transmit_flag_chunk(int chunk)
+{
+    const auto& flag = APP.custom_flag_image_;
+    const int start = chunk * flag_chunk_pixels;
+
+    u32 pixels = 0;
+    for (int i = 0; i < flag_chunk_pixels; ++i) {
+        const int px = start + i;
+        if (px < flag_pixel_count) {
+            const u32 val = flag.pixels[px / FlagPixels::height]
+                                       [px % FlagPixels::height];
+            pixels |= (val & 0xf) << (i * 4);
+        }
+    }
+
+    network::packet::FlagSync p;
+    p.start_pixel_ = start;
+    p.pixels_.set(pixels);
+    network::transmit(p);
 }
 
 
@@ -162,6 +195,22 @@ void MultiplayerPeer::update_health_sync(Time delta)
         if (room->health() > 0 and pos.x < 16 and pos.y < 16 and
             hs.rooms_[pos.x][pos.y] not_eq room->health()) {
             send_room(*room);
+            return;
+        }
+    }
+
+    // Our flag never changes during a match. Send it a few times, spread out, in
+    // case the other console misses part of it.
+    if (hs.flag_send_passes_ < 3) {
+        if (hs.flag_send_wait_ > 0) {
+            hs.flag_send_wait_ -= delta;
+        } else {
+            transmit_flag_chunk(hs.flag_send_chunk_);
+            if (++hs.flag_send_chunk_ == flag_chunk_count) {
+                hs.flag_send_chunk_ = 0;
+                ++hs.flag_send_passes_;
+                hs.flag_send_wait_ = seconds(3);
+            }
             return;
         }
     }
@@ -302,6 +351,15 @@ void MultiplayerPeer::receive(const network::packet::FireSync& packet)
 
 
 
+void MultiplayerPeer::receive(const network::packet::EmoteSent& packet)
+{
+    if (packet.emote_ < (u8)EmoteId::count) {
+        show_emote((EmoteId)packet.emote_, false);
+    }
+}
+
+
+
 void MultiplayerPeer::receive(const network::packet::ChrHealthSync& packet)
 {
     Island* island = packet.near_island_ ? &player_island() : opponent_island();
@@ -334,6 +392,104 @@ void MultiplayerPeer::receive(const network::packet::RoomConstructed& packet)
 
         (*metac)->create(APP.opponent_island(), pos);
     }
+}
+
+
+
+void transmit_crew_targets(Island& island)
+{
+    if (not network::versus_authority()) {
+        return;
+    }
+
+    for (auto& room : island.rooms()) {
+        for (auto& chr : room->characters()) {
+            if (chr->owner() not_eq &APP.player() or not chr->alive()) {
+                continue;
+            }
+
+            auto target = chr->grid_position();
+            if (auto dest = chr->destination()) {
+                target = *dest;
+            }
+
+            network::packet::ChrSetTargetV2 packet;
+            packet.chr_id_.set(chr->id());
+            packet.near_island_ = &island not_eq &APP.player_island();
+            packet.target_x_ = target.x;
+            packet.target_y_ = target.y;
+            network::transmit(packet);
+        }
+    }
+}
+
+
+
+const FlagPixels* MultiplayerPeer::custom_flag() const
+{
+    if (health_sync_->flag_received_ == (1u << flag_chunk_count) - 1) {
+        return &health_sync_->flag_;
+    }
+    return nullptr;
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::FlagSync& packet)
+{
+    const int start = packet.start_pixel_;
+    if (start % flag_chunk_pixels or start >= flag_pixel_count) {
+        return;
+    }
+
+    auto& hs = *health_sync_;
+
+    const u32 bit = 1u << (start / flag_chunk_pixels);
+    bool changed = not(hs.flag_received_ & bit);
+    hs.flag_received_ |= bit;
+
+    const u32 pixels = packet.pixels_.get();
+    for (int i = 0; i < flag_chunk_pixels; ++i) {
+        const int px = start + i;
+        if (px < flag_pixel_count) {
+            auto& dst = hs.flag_.pixels[px / FlagPixels::height]
+                                       [px % FlagPixels::height];
+            const u8 val = (pixels >> (i * 4)) & 0xf;
+            changed |= dst not_eq val;
+            dst = val;
+        }
+    }
+
+    auto isle = APP.opponent_island();
+    if (changed and custom_flag() and isle) {
+        vram_write_flag(hs.flag_, isle->layer());
+        isle->show_flag(true);
+        isle->schedule_repaint();
+    }
+}
+
+
+
+void MultiplayerPeer::receive(const network::packet::RoomUpgraded& packet)
+{
+    auto island = APP.opponent_island();
+    auto metac = load_metaclass(packet.metaclass_index_.get());
+
+    if (not island or not metac) {
+        return;
+    }
+
+    const int new_x = (int)invert_axis(packet.new_x_) -
+                      ((*metac)->constructed_size().x - 1);
+
+    if (not mirror_room_upgrade(*island,
+                                {invert_axis(packet.x_), packet.y_},
+                                new_x,
+                                packet.metaclass_index_.get())) {
+        warning("failed to mirror room upgrade");
+    }
+
+    transmit_crew_targets(*island);
 }
 
 
@@ -439,6 +595,10 @@ void MultiplayerPeer::receive(const network::packet::ChrSetTargetV2& packet)
         auto info = island->find_character_by_id(packet.chr_id_.get());
 
         if (info.first) {
+            if (info.first->grid_position() == dst_coord and
+                not info.first->has_movement_path()) {
+                return;
+            }
             auto path = find_path(
                 island, info.first, info.first->grid_position(), dst_coord);
             if (path and *path) {
@@ -446,14 +606,10 @@ void MultiplayerPeer::receive(const network::packet::ChrSetTargetV2& packet)
                 return;
             }
         } else {
-            auto str = format("chr id % not found!", packet.chr_id_.get());
-            for (auto& room : island->rooms()) {
-                for (auto& chr : room->characters()) {
-                    str += " ";
-                    str += stringify(chr->id());
-                }
-            }
-            Platform::fatal(str.c_str());
+            // The character may have died here while the message was in transit,
+            // even if the opponent has since recalled it to their own island.
+            // They'll drop it when our ChrDiedV2 arrives.
+            warning(format("chr id % not found!", packet.chr_id_.get()));
         }
     }
 }
@@ -481,6 +637,15 @@ void MultiplayerPeer::receive(const network::packet::ChrBoardedV2& packet)
     }
 
     auto dest_island = resolve_island(packet.transporter_near_);
+
+    if (dest_island == &player_island() and not dest_island->get_room(dst)) {
+        // We destroyed the destination room while the message was in transit, so
+        // the character is about to be lost. Tell its owner.
+        network::packet::ChrDiedV2 died;
+        died.chr_id_.set(packet.chr_id_.get());
+        died.near_island_ = false;
+        network::transmit(died);
+    }
 
     transport_character_impl(
         source_island, dest_island, packet.chr_id_.get(), dst);
@@ -529,6 +694,12 @@ void MultiplayerPeer::receive(const network::packet::ChrDiedV2& packet)
     if (island) {
 
         auto found = island->find_character_by_id(packet.chr_id_.get());
+
+        if (not found.first and opponent_island()) {
+            // It may have been transported while the message was in transit.
+            island = packet.near_island_ ? opponent_island() : &player_island();
+            found = island->find_character_by_id(packet.chr_id_.get());
+        }
 
         if (found.first) {
             // Not apply_damage(): that would stop at 1 health for the

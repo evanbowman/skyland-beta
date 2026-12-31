@@ -12,6 +12,7 @@
 #include "character.hpp"
 #include "script/lisp.hpp"
 #include "script/listBuilder.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/misc/smokeParticle.hpp"
 #include "skyland/island.hpp"
 #include "skyland/network.hpp"
@@ -164,6 +165,7 @@ Character::Character(Island* parent,
       icon_(0)
 {
     owner_is_player_ = owner == &APP.player();
+    is_crew_ = is_player_island(parent);
 
     grid_position_ = position;
     sprite_.set_texture_index(human_still);
@@ -190,6 +192,17 @@ Character::Character(Island* parent,
     superpinned_ = false;
 
     antisocial_ = rng::choice<10>(rng::utility_state);
+}
+
+
+
+void Character::set_parent(Island* parent)
+{
+    parent_ = parent;
+
+    if (is_player_island(parent)) {
+        is_crew_ = true;
+    }
 }
 
 
@@ -441,6 +454,147 @@ void Character::record_stats()
     e.id_.set(id());
     e.prev_stats_ = stats_->info_;
     APP.push_time_stream(e);
+}
+
+
+
+static constexpr u8 no_room = 255;
+
+
+
+void Character::set_cause_of_death(const char* source)
+{
+    stats_->cause_of_death_ = source;
+    stats_->last_activity_ = activity();
+    stats_->died_away_ = not is_player_island(parent_);
+
+    if (auto room = parent_->get_room(grid_position())) {
+        stats_->last_room_ = room->metaclass_index();
+    } else {
+        stats_->last_room_ = no_room;
+    }
+}
+
+
+
+Activity Character::activity() const
+{
+    switch (state_) {
+    case State::fighting:
+        return Activity::fight;
+
+    case State::plunder_room:
+        return Activity::plunder;
+
+    case State::repair_room:
+        return Activity::repair;
+
+    case State::extinguish_fire:
+        return Activity::extinguish;
+
+    case State::moving_or_idle:
+    case State::after_transport:
+    case State::chatting:
+        break;
+    }
+
+    if (has_movement_path()) {
+        return Activity::walk;
+    }
+
+    if (health_ < max_health_) {
+        auto room = parent_->get_room(grid_position());
+        if (room and room->cast<Infirmary>()) {
+            return Activity::heal;
+        }
+    }
+
+    return Activity::idle;
+}
+
+
+
+const char* Character::activity_name(Activity activity)
+{
+    static constexpr const char* names[] = {
+        "idle", "walk", "heal", "fight", "plunder", "repair", "extinguish"};
+
+    static_assert(sizeof names / sizeof names[0] == (int)Activity::count);
+
+    return names[(int)activity];
+}
+
+
+
+void Character::record_loss()
+{
+    if (APP.game_mode() not_eq App::GameMode::adventure or
+        owner() not_eq &APP.player() or not is_crew_ or is_replicant() or
+        loss_recorded_) {
+        return;
+    }
+
+    loss_recorded_ = true;
+
+    using namespace lisp;
+
+    ListBuilder info;
+    info.push_back(L_CONS(L_SYM("id"), L_INT(id())));
+    if (auto race = (int)get_race()) {
+        info.push_back(L_CONS(L_SYM("race"), L_INT(race)));
+    }
+    if (auto icon = get_icon()) {
+        info.push_back(L_CONS(L_SYM("icon"), L_INT(icon)));
+    }
+    if (auto cause = stats_->cause_of_death_) {
+        info.push_back(L_CONS(L_SYM("cause"), L_SYM(cause)));
+        info.push_back(L_CONS(L_SYM("doing"),
+                              L_SYM(activity_name(stats_->last_activity_))));
+        if (stats_->last_room_ not_eq no_room) {
+            auto mt = load_metaclass(MetaclassIndex(stats_->last_room_));
+            info.push_back(L_CONS(L_SYM("room"), L_SYM((*mt)->name())));
+        }
+        if (stats_->died_away_) {
+            info.push_back(L_CONS(L_SYM("away"), L_INT(1)));
+        }
+    }
+
+    Protected lost(L_CONS(info.result(), get_var("crew-lost")));
+    set_var("crew-lost", lost);
+}
+
+
+
+void Character::record_crew_left_behind()
+{
+    APP.with_opponent_island([](Island& isle) {
+        for (auto& room : isle.rooms()) {
+            for (auto& chr : room->characters()) {
+                if (chr->alive()) {
+                    chr->set_cause_of_death(DamageSource::left_behind);
+                    chr->record_loss();
+                }
+            }
+        }
+    });
+}
+
+
+
+void Character::undo_record_loss()
+{
+    if (APP.game_mode() not_eq App::GameMode::adventure) {
+        return;
+    }
+
+    auto lost = lisp::get_var("crew-lost");
+    if (lost->type() == lisp::Value::Type::cons) {
+        auto id_kvp = lost->cons().car()->cons().car();
+        if (lisp::to_integer(id_kvp->cons().cdr()) == id_) {
+            lisp::set_var("crew-lost", lost->cons().cdr());
+            is_crew_ = true;
+        }
+    }
 }
 
 
@@ -1067,6 +1221,31 @@ lisp::Value* Character::serialize()
 
 
 
+static const char* melee_damage_source(const Character& chr)
+{
+    switch (chr.get_race()) {
+    case Character::Race::default_race:
+        // The default race depends on the owner: enemies are goblins.
+        return chr.owner() == &APP.player() ? DamageSource::human
+                                            : DamageSource::goblin;
+
+    case Character::Race::hostile_human:
+        return DamageSource::human;
+
+    case Character::Race::goblin:
+        return DamageSource::goblin;
+
+    case Character::Race::sylph:
+        return DamageSource::sylph;
+
+    case Character::Race::dog:
+        return DamageSource::dog;
+    }
+    return nullptr;
+}
+
+
+
 void Character::update_attack(Time delta)
 {
     auto o = parent_->visual_origin();
@@ -1092,6 +1271,7 @@ void Character::update_attack(Time delta)
         };
 
         if (auto chr = get_opponent()) {
+            DamageSource source(melee_damage_source(*this));
             chr->apply_damage(4);
             if (get_race() == Race::dog) {
                 // Dog deals some extra damage.
@@ -1371,6 +1551,7 @@ void Character::apply_radiation_damage(Health amount)
 {
     radiation_counter_ = 230;
 
+    DamageSource source(DamageSource::radiation);
     apply_damage(amount);
 }
 
@@ -1403,6 +1584,10 @@ void Character::apply_damage(Health damage)
     if (health_ == 0 and prev_health > 0 and not owner_is_player_ and
         network::versus_authority()) {
         health_ = 1;
+    }
+
+    if (health_ == 0 and prev_health > 0) {
+        set_cause_of_death(DamageSource::current());
     }
 }
 

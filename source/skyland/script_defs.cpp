@@ -2051,8 +2051,8 @@ BINDING_TABLE({
 
           if (auto chr = Character::find_by_id(old_id).first) {
               chr->__assign_id(new_id);
-              Character::__rebase_ids(new_id + 1);
           }
+          Character::__rebase_ids(new_id + 1);
 
           return lisp::get_op(0);
       }}},
@@ -3122,14 +3122,14 @@ BINDING_TABLE({
           return L_NIL;
       }}},
     {"save-bit-load",
-     {SIG1(integer, integer),
+     {SIG1(nil, integer),
       [](int argc) {
           L_EXPECT_OP(0, integer);
 
-          return L_INT(APP.gp_.stateflags_.get(L_LOAD_INT(0)));
+          return lisp::make_boolean(APP.gp_.stateflags_.get(L_LOAD_INT(0)));
       }}},
     {"save-bit-store",
-     {SIG2(integer, integer, integer),
+     {SIG2(nil, integer, integer),
       [](int argc) {
           L_EXPECT_OP(0, integer);
           L_EXPECT_OP(1, integer);
@@ -3142,7 +3142,7 @@ BINDING_TABLE({
               save::store_global_data(APP.gp_);
           }
 
-          return L_INT(prev);
+          return lisp::make_boolean(prev);
       }}},
     {"recover-crash",
      {SIG0(nil),

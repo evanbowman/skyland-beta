@@ -36,6 +36,7 @@
                             (tr "Place block (1x2):"))))
     (chr-del (opponent) 0 12)
     (chr-new (player) (car xy) (cdr xy) 'neutral '((race . 3) (icon . 24)))
+    (adventure-log-add 81 '())
     (dialog-sequence
      (tr "<c:Dog:24>Woof! Bowowow!")
      (tr "A new friend joins your crew!")

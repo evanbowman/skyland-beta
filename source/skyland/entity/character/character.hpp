@@ -119,10 +119,7 @@ public:
     }
 
 
-    void set_parent(Island* parent)
-    {
-        parent_ = parent;
-    }
+    void set_parent(Island* parent);
 
 
     void transported();
@@ -343,6 +340,33 @@ public:
     void record_stats();
 
 
+    // Also notes what the character was doing, and where, as the room might not
+    // exist by the time that the death is recorded.
+    void set_cause_of_death(const char* source);
+
+
+    Activity activity() const;
+
+
+    // Written to save files, so don't rename them.
+    static const char* activity_name(Activity activity);
+
+
+    // Add a dead crewmember to crew-lost, a lisp list with the most recent
+    // loss first. Replicants aren't recorded: there's no limit to how many the
+    // player can make.
+    void record_loss();
+
+
+    // Record any crew still aboard the opponent's island. Call this when leaving
+    // a level.
+    static void record_crew_left_behind();
+
+
+    // Rewinding a death.
+    void undo_record_loss();
+
+
     bool wants_to_chat() const;
     void set_wants_to_chat(bool status);
 
@@ -374,7 +398,11 @@ private:
     u8 owner_is_player_ : 1 = 0;
     u8 parent_near_ : 1 = 0;
     u8 repair_wb_ : 2 = 0;
-    u8 unused_ : 3;
+    u8 loss_recorded_ : 1 = 0;
+    // Has been aboard the player's island. The player also owns the neutral
+    // characters that scripts place on the opponent's island.
+    u8 is_crew_ : 1 = 0;
+    u8 unused_ : 1;
 
     u8 icon_;
     u8 radiation_counter_ = 0;

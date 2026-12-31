@@ -8,7 +8,7 @@ __unused__
 hallado pecio abandonado, no se exploró.
 hallado pecio abandonado, ¡encontrado %!
 ¡comprados dos % por %@!
-exploradas ruinas abandonadas, hallados %@
+exploradas ruinas abandonadas, hallados %@.
 encuentro con pirata barbarroja, soborno fallido.
 encuentro con pirata barbarroja, pagados %@.
 encuentro con pirata barbarroja, soborno rechazado.
@@ -33,9 +33,9 @@ pagados %@ al rey goblin.
 ¡rey goblin atacó tras rechazar soborno!
 isla contaminada por castillo infestado.
 recuperados %@ de isla infestada.
-núcleo donado a aldea, +2 % y +3 tripulantes!
+¡núcleo donado a aldea, +2 % y +3 tripulantes!
 ¡todo el casco mejorado a casco apilado!
-recogidos %@ de pueblo abandonado!
+¡recogidos %@ de pueblo abandonado!
 encontrado portadrones...
 ¡rescatado superviviente de nave destruida!
 ¡superviviente feral de nave atacó!
@@ -47,7 +47,7 @@ piratas en buque robado siguen tras soborno...
 recogidos %@ de isla abandonada.
 un buque de guerra masivo ataca...
 ¡descubierta una tienda!
-comprado % por %@
+comprado % por %@.
 aceptando derrota, ¡un goblin se unió a la tripulación!
 ¡aceptada misión del misterioso viajero!
 ¡invitado un desertor a bordo!
@@ -76,3 +76,15 @@ carroñeros extorsionan % en venganza.
 ¡encontrado centinela sylph!
 ¡saboteada estación de peaje imperial!
 donaste un tripulante a la nave replicante...
+¡encontraste a un tripulante perdido en una tienda!
+¡encontraste al perro en una tienda!
+¡adoptado un perro callejero!
+¡el pirata barbarroja se rindió!
+¡annie yunque se unió a la tripulación!
+perdidos todos los árboles del granjero meyer...
+perdidos todos los explosivos de los mineros...
+¡castillo cambiado al archivo sylph!
+¡emboscados por una nave mimética!
+¡acudiste en defensa de una aldea!
+aldea abandonada a su suerte...
+¡rechazada la rendición goblin!

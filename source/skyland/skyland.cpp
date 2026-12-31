@@ -484,6 +484,12 @@ void App::update(Time delta)
         (*console_state_)->impl_->on_text((*console_state_)->impl_, *line);
     }
 
+    if (auto req = PLATFORM.remote_console().completion_request()) {
+        if (console_state_) {
+            (*console_state_)->impl_->on_completion(req->c_str());
+        }
+    }
+
     if (state_bit_load(StateBit::rumble_enabled)) {
         rumble_.update(delta);
     }

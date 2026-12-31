@@ -75,44 +75,177 @@ static auto split(const Platform::RemoteConsole::Line& line)
 
 
 
+static void complete_lisp(const char* text)
+{
+    auto& console = PLATFORM.remote_console();
+
+    Vector<const char*> candidates;
+    auto cpl = lisp::complete(text, PLATFORM.strlen(text), candidates);
+    if (not cpl or candidates.size() == 0) {
+        return;
+    }
+
+    const u32 prefix_len = cpl->prefix_len_;
+
+    if (candidates.size() == 1) {
+        StringBuffer<96> insertion(candidates[0] + prefix_len);
+        insertion.push_back(' ');
+        console.insert(insertion.c_str());
+        return;
+    }
+
+    if (auto ext = lisp::common_extension(candidates, prefix_len)) {
+        StringBuffer<96> insertion;
+        for (u32 i = 0; i < ext; ++i) {
+            insertion.push_back(candidates[0][prefix_len + i]);
+        }
+        console.insert(insertion.c_str());
+        return;
+    }
+
+    Buffer<const char*, 64> sorted;
+    for (auto& c : candidates) {
+        if (sorted.full()) {
+            break;
+        }
+        sorted.push_back(c);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const char* a, const char* b) {
+        return str_cmp(a, b) < 0;
+    });
+
+    u32 width = 0;
+    for (auto s : sorted) {
+        width = std::max(width, PLATFORM.strlen(s));
+    }
+    width += 2;
+    const u32 columns = std::max<u32>(1, 78 / width);
+
+    // Leave room for the platform to redraw the prompt and the typed line.
+    const u32 listing_max = 1200;
+
+    auto listing = allocate<Platform::RemoteConsole::Line>("console-completions");
+    u32 shown = 0;
+    for (; shown < sorted.size(); ++shown) {
+        if (listing->length() + width + 2 > listing_max) {
+            break;
+        }
+        if (shown > 0) {
+            if (shown % columns == 0) {
+                *listing += "\r\n";
+            } else {
+                for (u32 j = PLATFORM.strlen(sorted[shown - 1]); j < width;
+                     ++j) {
+                    listing->push_back(' ');
+                }
+            }
+        }
+        *listing += sorted[shown];
+    }
+
+    if (shown < candidates.size()) {
+        *listing += "\r\n(";
+        *listing += stringify(int(candidates.size() - shown));
+        *listing += " more)";
+    }
+
+    console.print_above(listing->c_str());
+}
+
+
+
 class LispConsoleImpl : public ConsoleState::Impl
 {
 public:
+    void on_completion(const char* text) override
+    {
+        complete_lisp(text);
+    }
+
     void on_text(Self& self, Platform::RemoteConsole::Line& line) override
+    {
+        auto& console = PLATFORM.remote_console();
+
+        if (not pending_) {
+            if (line == "(quit)") {
+                console.printline("", "");
+                PLATFORM.sleep(2);
+                self.emplace<ConsoleState::Impl>();
+                console.printline(console_usage);
+                return;
+            }
+
+            if (expression_complete(line.c_str())) {
+                eval_print(line.c_str());
+                return;
+            }
+
+            pending_ = allocate<Platform::RemoteConsole::Line>(
+                "lisp-console-pending");
+        } else if (line == ".") {
+            pending_.reset();
+            console.printline("", "lisp> ");
+            return;
+        } else if ((*pending_)->remaining() < line.length() + 1) {
+            pending_.reset();
+            console.printline("\aerror: expression too long", "lisp> ");
+            return;
+        } else {
+            // A newline, so that a ; comment ends with its own line.
+            (*pending_)->push_back('\n');
+        }
+
+        **pending_ += line.c_str();
+
+        if (expression_complete((*pending_)->c_str())) {
+            eval_print((*pending_)->c_str());
+            pending_.reset();
+        } else {
+            console.printline("", "   .. ");
+        }
+    }
+
+private:
+    static bool expression_complete(const char* code)
+    {
+        bool open_string = false;
+        return lisp::bracket_depth(code, &open_string) <= 0 and
+               not open_string;
+    }
+
+    // The lines typed so far, while an expression is missing closing
+    // brackets.
+    Optional<DynamicMemory<Platform::RemoteConsole::Line>> pending_;
+
+    void eval_print(const char* code)
     {
         PLATFORM.remote_console().printline("", "");
         PLATFORM.sleep(2);
 
-        if (line == "(quit)") {
-            self.emplace<ConsoleState::Impl>();
-            PLATFORM.remote_console().printline(console_usage);
-            return;
+        RemoteConsoleLispPrinter printer;
+
+        lisp::BasicCharSequence seq(code);
+        lisp::read(seq);
+        lisp::eval(lisp::get_op(0));
+
+        if (lisp::get_op(0)->type() == lisp::Value::Type::error) {
+            printer.lines_.back().push_back('\a');
+        }
+
+        format(lisp::get_op(0), printer);
+
+        lisp::pop_op();
+        lisp::pop_op();
+
+        if (printer.lines_.size() == 1) {
+            PLATFORM.remote_console().printline(printer.lines_[0].c_str(),
+                                                "lisp> ");
         } else {
-            RemoteConsoleLispPrinter printer;
-
-            lisp::BasicCharSequence seq(line.c_str());
-            lisp::read(seq);
-            lisp::eval(lisp::get_op(0));
-
-            if (lisp::get_op(0)->type() == lisp::Value::Type::error) {
-                printer.lines_.back().push_back('\a');
+            for (auto& l : printer.lines_) {
+                PLATFORM.remote_console().printline(l.c_str(), "\n");
+                PLATFORM.sleep(120);
             }
-
-            format(lisp::get_op(0), printer);
-
-            lisp::pop_op();
-            lisp::pop_op();
-
-            if (printer.lines_.size() == 1) {
-                PLATFORM.remote_console().printline(printer.lines_[0].c_str(),
-                                                    "lisp> ");
-            } else {
-                for (auto& l : printer.lines_) {
-                    PLATFORM.remote_console().printline(l.c_str(), "\n");
-                    PLATFORM.sleep(120);
-                }
-                PLATFORM.remote_console().printline("", "lisp> ");
-            }
+            PLATFORM.remote_console().printline("", "lisp> ");
         }
     }
 };

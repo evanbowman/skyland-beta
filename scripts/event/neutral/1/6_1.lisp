@@ -43,7 +43,7 @@
                          (equal (get room 0) 'bronze-hull)))
                    (rooms (player)))))
     (let ((cost (* (length r) 160)))
-      (if (length r)
+      (if r
           (progn
             (dialog (format (tr "<c:Engineer:15>Hello there! I've designed a special type of hull resistant to missiles. I'll replace all of your old hull blocks with stacked-hull, for a price of %@, you interested?") cost))
             (dialog-setup-y/n)

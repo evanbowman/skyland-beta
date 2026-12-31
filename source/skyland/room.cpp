@@ -11,6 +11,8 @@
 
 #include "room.hpp"
 #include "splash.hpp"
+#include "damageSource.hpp"
+#include "ext_workram_data.hpp"
 #include "globals.hpp"
 #include "island.hpp"
 #include "platform/platform.hpp"
@@ -905,6 +907,10 @@ void Room::set_shielded(bool shielded)
 
 
 
+EXT_WORKRAM_DATA const char* DamageSource::current_ = nullptr;
+
+
+
 extern SharedVariable deflector_shield_strength;
 
 
@@ -973,6 +979,12 @@ void Room::apply_damage(Health damage, const DamageConfiguration& conf)
         not conf.bypass_remote_authority_ and
         parent_ == APP.opponent_island() and network::versus_authority()) {
         health_ = 1;
+    }
+
+    if (health_ == 0 and prev_health > 0) {
+        for (auto& chr : characters()) {
+            chr->set_cause_of_death(DamageSource::current());
+        }
     }
 
     set_injured();
@@ -1924,6 +1936,35 @@ void Room::amplify(bool enabled)
 
 
 
+bool check_faction_restriction(MetaclassIndex mti)
+{
+    if (APP.game_mode() == App::GameMode::multiplayer) {
+        return true;
+    }
+
+    auto metatable = room_metatable();
+    auto& meta = metatable.first[mti];
+
+    if ((meta->properties() & RoomProperties::human_only) and
+        APP.faction() not_eq Faction::human) {
+        return false;
+    }
+
+    if ((meta->properties() & RoomProperties::sylph_only) and
+        APP.faction() not_eq Faction::sylph) {
+        return false;
+    }
+
+    if ((meta->properties() & RoomProperties::goblin_only) and
+        APP.faction() not_eq Faction::goblin) {
+        return false;
+    }
+
+    return true;
+}
+
+
+
 bool is_constructible(Island* isle, MetaclassIndex mti)
 {
     auto metatable = room_metatable();
@@ -1943,21 +1984,9 @@ bool is_constructible(Island* isle, MetaclassIndex mti)
     const bool sandbox_dependencies_off =
         not SandboxLoaderModule::get_setting(3);
 
-    if (APP.game_mode() not_eq App::GameMode::sandbox) {
-        if ((meta->properties() & RoomProperties::human_only) and
-            APP.faction() not_eq Faction::human) {
-            return false;
-        }
-
-        if ((meta->properties() & RoomProperties::sylph_only) and
-            APP.faction() not_eq Faction::sylph) {
-            return false;
-        }
-
-        if ((meta->properties() & RoomProperties::goblin_only) and
-            APP.faction() not_eq Faction::goblin) {
-            return false;
-        }
+    if (APP.game_mode() not_eq App::GameMode::sandbox and
+        not check_faction_restriction(mti)) {
+        return false;
     }
 
     const auto f_count = isle->manufactory_count();

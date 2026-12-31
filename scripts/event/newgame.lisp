@@ -19,6 +19,9 @@
 
 (setq adventure-log nil)
 
+;; Deceased crewmembers. The engine adds to this list.
+(setq crew-lost nil)
+
 
 (flag-show (player) 0)
 

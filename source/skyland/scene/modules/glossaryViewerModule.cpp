@@ -238,7 +238,7 @@ void GlossaryViewerModule::load_page(int page)
         FontColors{ColorConstant::med_blue_gray, ColorConstant::rich_black};
 
 
-    if (ingame_glossary and
+    if (ingame_glossary and not check_faction_restriction(page) and
         (cannot_build_human_excl or cannot_build_goblin_excl or
          cannot_build_sylph_excl)) {
         if (cannot_build_human_excl) {

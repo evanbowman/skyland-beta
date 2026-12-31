@@ -11,6 +11,7 @@
 
 #include "inspectP2Scene.hpp"
 #include "constructionScene.hpp"
+#include "emoteScene.hpp"
 #include "fadeOutScene.hpp"
 #include "globals.hpp"
 #include "keyComboScene.hpp"
@@ -114,6 +115,12 @@ ScenePtr process_exit_condition(App::ExitCondition c);
 
 Optional<int> get_flag_appendix_page(int custom_flag_graphics)
 {
+    if (PLATFORM.network_peer().is_connected()) {
+        // The glossary doesn't poll for messages, so the connection would time
+        // out.
+        return nullopt();
+    }
+
     switch ((BuiltinFlagGraphics)custom_flag_graphics) {
     case BuiltinFlagGraphics::marauder:
         return 10;
@@ -280,8 +287,10 @@ ScenePtr InspectP2Scene::update(Time delta)
         }
 
         if (await_start_button_ and APP.player().button_up(Button::start) and
-            APP.game_mode() not_eq App::GameMode::multiplayer and
             APP.game_mode() not_eq App::GameMode::co_op) {
+            if (APP.game_mode() == App::GameMode::multiplayer) {
+                return make_scene<EmoteScene>();
+            }
             auto next = make_scene<StartMenuScene>(0);
             next->cascade_anim_in_ = true;
             return next;

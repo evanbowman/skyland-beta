@@ -23,7 +23,7 @@
         (let ((c (cargo-bays (player))))
           (let ((p (filter (lambda (xy)
                              (equal (tr "loot")
-                                    (cargo (player) (first xy) (second xy))))
+                                    (cargo (player) (car xy) (cdr xy))))
                            c)))
             (if p
                 (let ((temp (+ 2500 (choice 2000))))

@@ -1,7 +1,10 @@
 #include "upgradePromptScene.hpp"
 #include "constructionScene.hpp"
 #include "modules/glossaryViewerModule.hpp"
+#include "skyland/network.hpp"
+#include "skyland/player/opponent/multiplayerPeer.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/plunderedRoom.hpp"
 #include "skyland/scene/notificationScene.hpp"
 #include "skyland/scene/readyScene.hpp"
 #include "skyland/scene_pool.hpp"
@@ -75,14 +78,16 @@ void UpgradePromptScene::repaint()
         }
     }
 
-    PLATFORM.set_overlay_tile(0, st.y - 3, 245);
-    PLATFORM.set_overlay_tile(1, st.y - 3, 246);
-    PLATFORM.set_overlay_tile(0, st.y - 2, 247);
-    PLATFORM.set_overlay_tile(1, st.y - 2, 248);
-    PLATFORM.set_overlay_tile(2, st.y - 2, 418);
-    PLATFORM.set_overlay_tile(2, st.y - 3, 433);
-    PLATFORM.set_overlay_tile(0, st.y - 4, 425);
-    PLATFORM.set_overlay_tile(1, st.y - 4, 425);
+    if (not PLATFORM.network_peer().is_connected()) {
+        PLATFORM.set_overlay_tile(0, st.y - 3, 245);
+        PLATFORM.set_overlay_tile(1, st.y - 3, 246);
+        PLATFORM.set_overlay_tile(0, st.y - 2, 247);
+        PLATFORM.set_overlay_tile(1, st.y - 2, 248);
+        PLATFORM.set_overlay_tile(2, st.y - 2, 418);
+        PLATFORM.set_overlay_tile(2, st.y - 3, 433);
+        PLATFORM.set_overlay_tile(0, st.y - 4, 425);
+        PLATFORM.set_overlay_tile(1, st.y - 4, 425);
+    }
 
     PLATFORM.set_overlay_tile(x_margin - 1, st.y - 2, 419);
     PLATFORM.set_overlay_tile(x_margin - 1, st.y - 3, 130);
@@ -282,6 +287,154 @@ void displace_rooms_rightwards(Island& island,
 
 
 
+static bool can_displace_leftwards(Island& island,
+                                   const RoomCoord& current_coord,
+                                   const Vec2<u8>& current_room_size)
+{
+    if (current_coord.x == 0) {
+        return false;
+    }
+
+    for (int y = 0; y < current_room_size.y; ++y) {
+        if (auto room = island.get_room(
+                {u8(current_coord.x - 1), u8(current_coord.y + y)})) {
+            if (not can_displace_leftwards(
+                    island, room->position(), room->size())) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+
+
+static void displace_rooms_leftwards(Island& island,
+                                     const RoomCoord& current_coord,
+                                     const Vec2<u8>& current_room_size)
+{
+    for (int y = 0; y < current_room_size.y; ++y) {
+        if (auto room = island.get_room(
+                {u8(current_coord.x - 1), u8(current_coord.y + y)})) {
+            const auto pos = room->position();
+            displace_rooms_leftwards(island, pos, room->size());
+            island.move_room(pos, {u8(pos.x - 1), pos.y});
+        }
+    }
+}
+
+
+
+bool mirror_room_upgrade(Island& island,
+                         const RoomCoord& room_coord,
+                         int new_x,
+                         MetaclassIndex upgrade_to)
+{
+    auto room = island.get_room(room_coord);
+    auto meta = load_metaclass(upgrade_to);
+
+    if (not room or not meta or room->cast<PlunderedRoom>()) {
+        return false;
+    }
+
+    const auto pos = room->position();
+    const auto from_sz = room->size();
+    const auto to_sz = (*meta)->constructed_size();
+
+    const int grow_left = pos.x - new_x;
+    const int grow_right = (new_x + to_sz.x) - (pos.x + from_sz.x);
+    const int grow_up = to_sz.y - from_sz.y;
+
+    if (new_x < 0 or new_x + to_sz.x > (int)island.terrain().size() or
+        grow_left < 0 or grow_left > 1 or grow_right < 0 or grow_up < 0 or
+        grow_up > pos.y) {
+        return false;
+    }
+
+    for (int x = pos.x + from_sz.x; x < new_x + to_sz.x; ++x) {
+        for (int y = pos.y; y < pos.y + from_sz.y; ++y) {
+            if (island.get_room({u8(x), u8(y)})) {
+                return false;
+            }
+        }
+    }
+
+    if (grow_left and not can_displace_leftwards(island, pos, from_sz)) {
+        return false;
+    }
+
+    bool obstructed_above = false;
+    for (int x = pos.x; x < pos.x + from_sz.x; ++x) {
+        for (int y = pos.y - grow_up; y < pos.y; ++y) {
+            if (island.get_room({u8(x), u8(y)})) {
+                obstructed_above = true;
+            }
+        }
+    }
+
+    if (obstructed_above) {
+        if (not can_displace_upwards(island, pos, grow_up)) {
+            return false;
+        }
+        displace_rooms_upwards(island, false, pos, from_sz, grow_up);
+    }
+
+    if (grow_left) {
+        displace_rooms_leftwards(island, pos, from_sz);
+        island.move_room(pos, {u8(new_x), pos.y});
+    }
+
+    room->__unsafe__transmute(upgrade_to);
+    island.rooms().reindex(true);
+    island.recalculate_power_usage();
+
+    if (const int widened = to_sz.x - from_sz.x) {
+        // Characters keep their distance from the left edge of the room on the
+        // other console, so from the right edge here.
+        for (auto& chr : room->characters()) {
+            const auto p = chr->grid_position();
+            chr->drop_movement_path();
+            chr->set_idle();
+            chr->set_grid_position({u8(p.x + widened), p.y});
+        }
+    }
+
+    return true;
+}
+
+
+
+// prev_coord: the location of the room before making space for the upgrade.
+static void complete_upgrade(Room& room,
+                             const RoomCoord& prev_coord,
+                             MetaclassIndex upgrade_to,
+                             Coins cost)
+{
+    auto& island = *room.parent();
+
+    network::packet::RoomUpgraded packet;
+    packet.x_ = prev_coord.x;
+    packet.y_ = prev_coord.y;
+    packet.new_x_ = room.position().x;
+    packet.metaclass_index_.set(upgrade_to);
+
+    room.__unsafe__transmute(upgrade_to);
+    island.rooms().reindex(true);
+    island.recalculate_power_usage();
+
+    if (network::versus_authority()) {
+        network::transmit(packet);
+        transmit_crew_targets(island);
+    }
+
+    APP.set_coins(APP.coins() - cost);
+    APP.level_coins_spent() += cost;
+    PLATFORM.speaker().play_sound("build0", 4);
+}
+
+
+
 class UpgradeDisplaceScene : public ActiveWorldScene
 {
 public:
@@ -373,14 +526,30 @@ public:
                 // cancel
                 return make_scene<ReadyScene>();
             }
-            if (auto room = player_island().get_room(target_coord_)) {
+            auto room = player_island().get_room(target_coord_);
+            // The game may not be paused, so the room could've been plundered
+            // while the prompt was open.
+            if (room and room->metaclass_index() == upgrade_from_) {
                 const auto& from = load_metaclass(upgrade_from_);
                 const auto& to = load_metaclass(upgrade_to_);
                 auto to_sz = (*to)->constructed_size();
                 auto from_sz = (*from)->constructed_size();
                 int size_diff_y = to_sz.y - from_sz.y;
 
-                if (size_diff_y == size_diff_) {
+                const bool upwards = size_diff_y == size_diff_;
+
+                // Likewise, a drone may have rebuilt a block.
+                if (upwards ? not can_displace_upwards(
+                                  player_island(), target_coord_, size_diff_)
+                            : not has_gap_left(*room) and
+                                  not can_displace_rightwards(player_island(),
+                                                              target_coord_,
+                                                              size_diff_)) {
+                    PLATFORM.speaker().play_sound("beep_error", 3);
+                    return make_scene<ReadyScene>();
+                }
+
+                if (upwards) {
                     displace_rooms_upwards(player_island(),
                                            false,
                                            target_coord_,
@@ -400,13 +569,7 @@ public:
                     }
                 }
 
-                room->__unsafe__transmute(upgrade_to_);
-                room->parent()->rooms().reindex(true);
-                room->parent()->recalculate_power_usage();
-
-                APP.set_coins(APP.coins() - cost_);
-                APP.level_coins_spent() += cost_;
-                PLATFORM.speaker().play_sound("build0", 4);
+                complete_upgrade(*room, target_coord_, upgrade_to_, cost_);
             }
 
             return make_scene<ReadyScene>();
@@ -541,7 +704,9 @@ ScenePtr UpgradePromptScene::update(Time delta)
             k, milliseconds(500), milliseconds(150));
     };
 
-    if (APP.player().button_down(Button::start)) {
+    // The glossary would stop servicing the connection.
+    if (APP.player().button_down(Button::start) and
+        not PLATFORM.network_peer().is_connected()) {
         auto mt = upgrade_to_[upgrade_index_];
         auto next = make_scene<GlossaryViewerModule>(mt);
         next->skip_categories();
@@ -566,8 +731,9 @@ ScenePtr UpgradePromptScene::update(Time delta)
         flicker_on_ = not flicker_on_;
     }
 
-    if (PLATFORM.network_peer().is_connected()) {
-        // Upgrades unsupported in networked multiplayer.
+    if (PLATFORM.network_peer().is_connected() and
+        not network::versus_authority()) {
+        // Upgrades unsupported in co-op.
         return make_scene<ReadyScene>();
     }
 
@@ -703,13 +869,8 @@ ScenePtr UpgradePromptScene::update(Time delta)
                     }
                 }
 
-                room->__unsafe__transmute(upgrade_to_[upgrade_index_]);
-                room->parent()->rooms().reindex(true);
-                room->parent()->recalculate_power_usage();
-
-                APP.set_coins(APP.coins() - cost);
-                APP.level_coins_spent() += cost;
-                PLATFORM.speaker().play_sound("build0", 4);
+                complete_upgrade(
+                    *room, target_coord_, upgrade_to_[upgrade_index_], cost);
             }
         } else {
             PLATFORM.speaker().play_sound("beep_error", 3);

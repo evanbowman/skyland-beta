@@ -176,6 +176,11 @@
                  (max-hp . 200)
                  (category . weapon)))))
 
+;; alloc-space must give up when the block can never fit.
+(terrain-set (player) -1)
+(alloc-space 'power-core)
+(assert-eq 1 (terrain (player)))
+(terrain-set (player) 4)
 
 (end-test)
 
@@ -207,6 +212,13 @@
 (chr-del (player) 1 14)
 (assert-eq (load-commentary "regression_test") nil)
 
+;; chr-id reserves an id, even if nobody has it.
+(chr-id 50 50)
+(assert-eq 51 (chr-new (player) 1 14 'neutral nil))
+(chr-id 51 20)
+(assert-eq (chrs (player)) '((1 14 (id . 20))))
+(chr-del (player) 1 14)
+
 (end-test)
 
 
@@ -216,6 +228,18 @@
 (assert-eq nil (read-ini "/strings/english/character_inter.ini"
                          "character_1"
                          "welcomes_9000"))
+
+(let ((file "/strings/english/character_repairman.ini")
+      (ids (lambda (remarks) (sort (map caar remarks) <))))
+  (assert-eq nil (log-remarks file nil 49))
+  ;; Stops at stop-id, and ignores repeats and entries without a remark.
+  (let ((found (log-remarks file '((56) (2 10 20) (23 900 3) (56) (49) (65)) 49)))
+    (assert-eq '(23 56) (ids found))
+    (assert-eq '(23 900 3) (caar (filter (lambda (r) (equal (caar r) 23)) found)))
+    (assert-v (string? (cdr (car found)))))
+  (assert-eq '(56 65) (ids (log-remarks file '((56) (49) (65)) nil)))
+  ;; Not every language has remarks.
+  (assert-eq nil (log-remarks "/strings/none/character_repairman.ini" '((56)) 49)))
 
 (assert-eq (property-match prop-workshop-required)
            '(forcefield radiator mycelium ion-cannon flak-gun annihilator
@@ -379,6 +403,34 @@
                (bound? 'on-crew-died)
                (bound? 'on-shop-item-sel)
                (bound? 'on-shop-enter)))
+
+(end-test)
+
+
+
+(begin-test "rinfo")
+
+;; As with crew-lost, below, this also adds the names to lisp_symtab.dat.
+(assert-eq '(wall weapon factory power misc decoration)
+           (map (lambda (block)
+                  (rinfo 'category block))
+                '(hull cannon workshop power-core infirmary shrubbery)))
+
+(end-test)
+
+
+
+(begin-test "crew-lost")
+
+;; The engine creates these symbols when a crewmember dies. Naming them here
+;; adds them to lisp_symtab.dat, so that they don't cause the interpreter to
+;; allocate a string intern table.
+(foreach (lambda (sym)
+           (assert-v (symbol? sym)))
+         '(crew-lost race icon cause
+           fire human goblin sylph dust-storm radiation left-behind
+           doing room away
+           idle walk heal fight plunder repair extinguish))
 
 (end-test)
 
@@ -561,6 +613,13 @@
 ;; This includes variable declarations that are not processed at startup. The
 ;; linter needs them!
 (eval-file "/scripts/adventure_vars.lisp")
+
+(assert-v (not (adv-var-load 'mercenary-event)))
+(adv-var-store 'mercenary-event true)
+(assert-v (adv-var-load 'mercenary-event))
+(assert-v (not (adv-var-load 'sylph-shop-intro)))
+(adv-var-store 'mercenary-event false)
+(assert-v (not (adv-var-load 'mercenary-event)))
 
 (let ((last nil))
   (filesystem-walk

@@ -20,6 +20,7 @@
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
 #include "skyland/rooms/forcefield.hpp"
+#include "skyland/rooms/sylphCannon.hpp"
 #include "skyland/scene/aiMatchScene.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/sound.hpp"
@@ -55,6 +56,13 @@ Cannonball::Cannonball(const Vec2<Fixnum>& position,
     step_vector_ = Vec2<Fixnum>{Fixnum(step.x), Fixnum(step.y)};
 
     set_variant(1);
+}
+
+
+
+const char* Cannonball::damage_source() const
+{
+    return variant_ == 2 ? SylphCannon::name() : Cannon::name();
 }
 
 

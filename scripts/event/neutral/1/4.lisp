@@ -64,7 +64,7 @@
                (pickup-cart-cb 6
                                (tr "One of your crewmembers finds a data cartridge tangled in the fungal roots...")
                                exit))))
-    (if (choice 3)
+    (if (not (chance 3))
         (progn
           (let ((locs (construction-sites (player) '(1 . 1))))
             (when locs

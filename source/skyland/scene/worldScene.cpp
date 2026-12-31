@@ -27,6 +27,7 @@
 #include "skyland/achievement.hpp"
 #include "skyland/alloc_entity.hpp"
 #include "skyland/entity/birds/smallBird.hpp"
+#include "skyland/entity/misc/emote.hpp"
 #include "skyland/latency.hpp"
 #include "skyland/player/opponent/battleEstimate.hpp"
 #include "skyland/scene/aiMatchScene.hpp"
@@ -428,6 +429,10 @@ void WorldScene::display()
     };
     draw_build_cursor(APP.player());
     draw_build_cursor(APP.opponent());
+
+    if (APP.game_mode() == App::GameMode::multiplayer) {
+        display_emotes();
+    }
 
     APP.player_island().display();
 

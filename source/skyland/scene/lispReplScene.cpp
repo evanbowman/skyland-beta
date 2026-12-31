@@ -35,22 +35,6 @@ LispReplScene::LispReplScene()
 
 
 
-static int paren_balance(const char* ptr)
-{
-    int balance = 0;
-    while (*ptr not_eq '\0') {
-        if (*ptr == '(') {
-            ++balance;
-        } else if (*ptr == ')') {
-            --balance;
-        }
-        ++ptr;
-    }
-    return balance;
-}
-
-
-
 Vec2<int> calc_screen_tiles()
 {
     return {30, 20};
@@ -124,7 +108,7 @@ void LispReplScene::repaint_entry(bool show_cursor)
         scroll = std::max(0, (int)command_->length() - (screen_tiles.x - 1));
     }
 
-    const int balance = paren_balance(command_->c_str());
+    const int balance = lisp::bracket_depth(command_->c_str());
     if (balance < 0 and command_->length() and
         (*command_)[command_->length() - 1] == ')') {
         // Give a hint to the user, that he/she entered too many closing parens.
@@ -453,48 +437,23 @@ TOP:
             PLATFORM.speaker().play_sound("typewriter", 2);
             reset_history_index();
         } else if (PLATFORM.input().down_transition<Button::alt_1>()) {
-            // Try to isolate an identifier from the command buffer, for autocomplete.
+            if (auto cpl = lisp::complete(command_->c_str(),
+                                          command_->length(),
+                                          cpl_->completion_strs_)) {
+                cpl_->completion_prefix_len_ = cpl->prefix_len_;
 
-            auto is_delimiter = [](char c) {
-                return c == ' ' or c == ')' or c == '(' or c == '\'';
-            };
-
-            if (not command_->empty() and
-                not is_delimiter((*command_)[command_->length() - 1])) {
-                Optional<int> ident_start;
-
-                for (int i = command_->length() - 1; i >= 0; --i) {
-                    if (is_delimiter((*command_)[i])) {
-                        ident_start = i + 1;
-                        break;
-                    } else if (i == 0 and not is_delimiter((*command_)[i])) {
-                        ident_start = 0;
-                    }
-                }
-
-                if (ident_start) {
-                    StringBuffer<8> ident(command_->c_str() + *ident_start);
-                    // We need to store this value for later, if a user selects
-                    // a completion, we need to know how many characters of the
-                    // substitution to skip, unless we want to parse the
-                    // identifier out of the command buffer again.
-                    cpl_->completion_prefix_len_ = ident.length();
-
-                    lisp::apropos(ident.c_str(), cpl_->completion_strs_);
-
-                    if (cpl_->completion_strs_.size() not_eq 0) {
-                        if (not gui_mode_) {
-                            for (int x = 11; x < 30; ++x) {
-                                for (int y = 3; y < 27; ++y) {
-                                    PLATFORM.set_overlay_tile(x, y, 0);
-                                }
+                if (cpl_->completion_strs_.size() not_eq 0) {
+                    if (not gui_mode_) {
+                        for (int x = 11; x < 30; ++x) {
+                            for (int y = 3; y < 27; ++y) {
+                                PLATFORM.set_overlay_tile(x, y, 0);
                             }
                         }
-                        display_mode_ = DisplayMode::completion_list;
-                        cpl_->completion_cursor_ = 0;
-                        repaint_completions();
-                        repaint_entry(false);
                     }
+                    display_mode_ = DisplayMode::completion_list;
+                    cpl_->completion_cursor_ = 0;
+                    repaint_completions();
+                    repaint_entry(false);
                 }
             } else {
                 error("command empty or recent delimiter");

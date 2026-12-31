@@ -21,6 +21,17 @@
                             (load 'adventure-log)
                             '()))
 
+    (setq crew-lost (load 'crew-lost))
+
+    ;; Reserve the ids of lost crew, who may return later.
+    (foreach (lambda (info)
+               (chr-id (lookup 'id info) (lookup 'id info)))
+             crew-lost)
+
+    ;; Older save files don't include adv-var-set.
+    (when-let ((flags (load 'adv-var-set)))
+      (setq adv-var-set flags))
+
     (wg-nav-path-set (load 'nav))
 
     (when (> (load 'save-protocol) 2)
@@ -70,7 +81,7 @@
     (let ((grp (load 'groups))
           (join (lambda (g)
                   (let ((grp g))
-                    (lambda (xy) (groups-add grp (first xy) (second xy)))))))
+                    (lambda (xy) (groups-add grp (car xy) (cdr xy)))))))
       (when grp
         (groups-reset)
         (map (join 'Up) (lookup 'Up grp))
@@ -78,7 +89,7 @@
         (map (join 'Right) (lookup 'Right grp))
         ;; See also: powerdown_allowed config in init.lisp
         (map (lambda (xy)
-               (poweroff (player) (first xy) (second xy) true))
+               (poweroff (player) (car xy) (cdr xy) true))
              (lookup 'poweroff grp))))
 
     (let ((fact (load 'faction)))

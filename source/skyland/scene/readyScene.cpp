@@ -14,6 +14,7 @@
 #include "assignWeaponGroupScene.hpp"
 #include "boxedDialogScene.hpp"
 #include "constructionScene.hpp"
+#include "emoteScene.hpp"
 #include "escapeBeaconFadeScene.hpp"
 #include "fadeOutScene.hpp"
 #include "globals.hpp"
@@ -514,8 +515,10 @@ ScenePtr ReadyScene::update(Time delta)
         }
 
         if (await_start_button_ and APP.player().button_up(Button::start) and
-            APP.game_mode() not_eq App::GameMode::multiplayer and
             APP.game_mode() not_eq App::GameMode::co_op) {
+            if (APP.game_mode() == App::GameMode::multiplayer) {
+                return make_scene<EmoteScene>();
+            }
             auto next = make_scene<StartMenuScene>(0);
             next->cascade_anim_in_ = true;
             return next;
@@ -1003,7 +1006,8 @@ void describe_room(Island* island,
                         return SYS_CSTR(flag_default);
                     }
                     return "";
-                } else if (island == APP.opponent_island()) {
+                } else if (island == APP.opponent_island() and
+                           not APP.opponent().custom_flag()) {
                     return SYS_CSTR(flag_alt4);
                 } else {
                     return "";

@@ -43,7 +43,7 @@
 
 
 (map (lambda (xy)
-       (chr-new (opponent) (first xy) (second xy) 'neutral 0))
+       (chr-new (opponent) (car xy) (cdr xy) 'neutral 0))
      '((0 . 10)
        (1 . 10)
        (6 . 7)))
@@ -104,7 +104,7 @@
   (exit))
 
 
-(let ((bad (choice 2)))
+(let ((bad (chance 2)))
   (defn on-dialog-accepted ()
     (cond
      (bad (join-bad))

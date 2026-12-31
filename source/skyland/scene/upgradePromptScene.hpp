@@ -63,4 +63,17 @@ private:
 
 
 
+// Replay, on the opponent's island, an upgrade performed by the other player in
+// a versus match. The opponent's island is a mirror image of the one where the
+// upgrade happened, so blocks displaced to the right there go left here.
+// room_coord may be any coordinate inside the room, in our own coordinates, and
+// new_x is the left edge of the upgraded room.
+// Returns false, with nothing changed, if the upgrade doesn't fit.
+bool mirror_room_upgrade(Island& island,
+                         const RoomCoord& room_coord,
+                         int new_x,
+                         MetaclassIndex upgrade_to);
+
+
+
 } // namespace skyland

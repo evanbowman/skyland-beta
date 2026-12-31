@@ -266,7 +266,7 @@ void Transporter::recover_character(const RoomCoord& position)
                 packet.dst_x_ = dst.x;
                 packet.dst_y_ = dst.y;
                 packet.transporter_x_ = dst.x;
-                packet.transporter_y_ = dst.x;
+                packet.transporter_y_ = dst.y;
                 packet.transporter_near_ = &parent()->owner() == &APP.player();
                 network::transmit(packet);
 

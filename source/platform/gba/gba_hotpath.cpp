@@ -83,20 +83,20 @@ extern volatile bool completed_sounds_lock;
 IWRAM_CODE
 void audio_update_fast_isr()
 {
-    alignas(4) AudioSample mixing_buffer[8];
-
-    auto& music_pos = snd_ctx.music_track_pos;
+    // Local copy: through a reference, the compiler has to write the position
+    // back after each increment, in case it aliases the music data.
+    auto music_pos = snd_ctx.music_track_pos;
     const auto music_len = snd_ctx.music_track_length;
 
 
     if (music_pos > music_len) {
         music_pos = 0;
     }
-    // Load 8 music samples upfront (in chunks of four), to try to take
-    // advantage of sequential cartridge reads.
-    auto music_in = (u32*)mixing_buffer;
-    *(music_in++) = ((u32*)(snd_ctx.music_track))[music_pos++];
-    *(music_in) = ((u32*)(snd_ctx.music_track))[music_pos++];
+    // Load 8 music samples upfront, in chunks of four.
+    auto music_in = (const u32*)snd_ctx.music_track + music_pos;
+    snd_ctx.music_track_pos = music_pos + 2;
+    u32 mix0 = music_in[0];
+    u32 mix1 = music_in[1];
 
     auto it = snd_ctx.active_sounds.begin();
     while (it not_eq snd_ctx.active_sounds.end()) {
@@ -116,35 +116,16 @@ void audio_update_fast_isr()
             }
             it = snd_ctx.active_sounds.erase(it);
         } else {
-            // Manually unrolled loop below. Better performance during testing,
-            // uses more iwram of course.
-            //
-            // Note: storing the mixing buffer in a pointer and incrementing the
-            // write location resulted in notably better performance than
-            // subscript indexing into mixing_buffer with literal indices
-            // (mixing_buffer[0], mixing_buffer[1], etc.).
             auto* src = (const u32*)(it->data_ + pos);
-            u32 snd0 = src[0];
-            u32 snd1 = src[1];
-
-            AudioSample* out = mixing_buffer;
-            *(out++) += (s8)(snd0);
-            *(out++) += (s8)(snd0 >> 8);
-            *(out++) += (s8)(snd0 >> 16);
-            *(out++) += (s8)(snd0 >> 24);
-            *(out++) += (s8)(snd1);
-            *(out++) += (s8)(snd1 >> 8);
-            *(out++) += (s8)(snd1 >> 16);
-            *(out) += (s8)(snd1 >> 24);
+            mix0 = mix_samples(mix0, src[0]);
+            mix1 = mix_samples(mix1, src[1]);
             ++it;
         }
     }
 
-    auto sound_out = (u32*)mixing_buffer;
-
     // NOTE: yeah the register is a FIFO
-    REG_SGFIFOA = *(sound_out++);
-    REG_SGFIFOA = *(sound_out);
+    REG_SGFIFOA = mix0;
+    REG_SGFIFOA = mix1;
 }
 
 

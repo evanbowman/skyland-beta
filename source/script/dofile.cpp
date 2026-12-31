@@ -139,7 +139,7 @@ const char* utilities =
     "\n"
     "(defn/c push-set (sym val)\n"
     "  (let ((tmp (cons val (eval sym))))\n"
-    "    (set sym (union tmp tmp))))\n"
+    "    (set sym (intersection tmp tmp))))\n"
     "\n"
     "\n"
     "(defn/c merge (l1 l2 comp)\n"

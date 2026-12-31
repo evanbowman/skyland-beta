@@ -67,6 +67,8 @@ struct SkylandGlobalData
     u8 multiplayer_pauses_remaining_ = 0;
     bool multiplayer_pause_owner_ = false;
 
+    u8 last_emote_ = 0;
+
     SkylandGlobalData()
         : scene_pool_("scenes"), entity_node_pool_("entity-list-node")
     {

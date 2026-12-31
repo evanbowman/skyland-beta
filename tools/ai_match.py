@@ -9,10 +9,11 @@ Both islands are procedurally generated (scripts/test/ai-match.lisp). A seed
 always replays the same match, so a match from a batch can be watched.
 
 --set name=value binds match-<name> to a lisp value before setup (true is 1,
-not t). Settings: size, mirror, ai-build (0 off, 1 both, 2 opponent only,
-3 player only), budget, attrition (percent of fire the estimate assumes goes
-at weapons; 0 off), and focus (sides as for ai-build: weapons fire together
-at the easiest enemy weapon or power room, as the offline VS opponent does).
+false is nil; 0 is true). Settings: size, mirror, ai-build (0 off, 1 both,
+2 opponent only, 3 player only), budget, attrition (percent of fire the
+estimate assumes goes at weapons; 0 off), and focus (sides as for ai-build:
+weapons fire together at the easiest enemy weapon or power room, as the offline
+VS opponent does).
 
 --castle plays a castle saved by offline VS (/vs/castle_<n>.lisp in the save
 file; extract a GBA or desktop save with tools/unpack_sav.py) on the player's

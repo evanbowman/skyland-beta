@@ -692,7 +692,7 @@ TOP:
             read<Not>(*vm_ctx->code_, vm_ctx->pc_);
             auto input = get_op0();
             pop_op();
-            push_op(make_integer(not is_boolean_true(input)));
+            push_op(make_boolean(not is_boolean_true(input)));
             break;
         }
 
@@ -1099,6 +1099,13 @@ TOP:
 
         case Arg1::op(): {
             read<Arg1>(*vm_ctx->code_, vm_ctx->pc_);
+            push_op(get_arg(1));
+            break;
+        }
+
+        case Arg0Arg1::op(): {
+            read<Arg0Arg1>(*vm_ctx->code_, vm_ctx->pc_);
+            push_op(get_arg(0));
             push_op(get_arg(1));
             break;
         }

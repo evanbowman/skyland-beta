@@ -27,7 +27,7 @@
 
 
 
-(let ((trap (choice 2)))
+(let ((trap (chance 2)))
 
   (setq on-dialog-accepted
       (lambda ()

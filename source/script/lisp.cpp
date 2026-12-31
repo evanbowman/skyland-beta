@@ -1059,6 +1059,41 @@ static int examine_argument_list(Value* function_impl)
 
 
 
+struct ArgTypeName
+{
+    const char* name_;
+    u8 type_;
+};
+
+
+static constexpr const ArgTypeName arg_type_names[] = {
+    {"int", Value::Type::integer},
+    {"string", Value::Type::string},
+    {"pair", Value::Type::cons},
+    {"symbol", Value::Type::symbol},
+    {"float", Value::Type::fp},
+    {"error", Value::Type::error},
+    {"databuffer", Value::Type::databuffer},
+    {"nil", Value::Type::nil},
+    {"lambda", Value::Type::function},
+    {"wrapped", Value::Type::wrapped},
+    {"array", Value::Type::array},
+    {"tree", Value::Type::tree_node},
+    {"rational", Value::Type::rational},
+};
+
+
+static const ArgTypeName* find_arg_type(Value* sym)
+{
+    for (auto& entry : arg_type_names) {
+        if (str_eq(sym->symbol().name(), entry.name_)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+
 ArgBindings make_arg_bindings(Value* arg_lat, ArgBindings* parent)
 {
     ArgBindings b;
@@ -1070,35 +1105,12 @@ ArgBindings make_arg_bindings(Value* arg_lat, ArgBindings* parent)
         u8 type = Value::Type::nil;
         if (val->type() == Value::Type::cons) {
             sym = val->cons().car();
-            auto& type_symbol = val->cons().cdr()->symbol();
-            if (str_eq(type_symbol.name(), "int")) {
-                type = Value::Type::integer;
-            } else if (str_eq(type_symbol.name(), "string")) {
-                type = Value::Type::string;
-            } else if (str_eq(type_symbol.name(), "pair")) {
-                type = Value::Type::cons;
-            } else if (str_eq(type_symbol.name(), "symbol")) {
-                type = Value::Type::symbol;
-            } else if (str_eq(type_symbol.name(), "float")) {
-                type = Value::Type::fp;
-            } else if (str_eq(type_symbol.name(), "error")) {
-                type = Value::Type::error;
-            } else if (str_eq(type_symbol.name(), "databuffer")) {
-                type = Value::Type::databuffer;
-            } else if (str_eq(type_symbol.name(), "nil")) {
-                type = Value::Type::nil;
-            } else if (str_eq(type_symbol.name(), "lambda")) {
-                type = Value::Type::function;
-            } else if (str_eq(type_symbol.name(), "wrapped")) {
-                type = Value::Type::wrapped;
-            } else if (str_eq(type_symbol.name(), "array")) {
-                type = Value::Type::array;
-            } else if (str_eq(type_symbol.name(), "tree")) {
-                type = Value::Type::tree_node;
-            } else if (str_eq(type_symbol.name(), "rational")) {
-                type = Value::Type::rational;
+            auto type_symbol = val->cons().cdr();
+            if (auto found = find_arg_type(type_symbol)) {
+                type = found->type_;
             } else {
-                unrecoverable("invalid type symbol %", type_symbol.name());
+                unrecoverable("invalid type symbol %",
+                              type_symbol->symbol().name());
             }
         } else {
             sym = val;
@@ -1159,25 +1171,12 @@ static void check_variadic_rest_symbol(Value* rest, ArgBindings& bindings)
 
     // NOTE: (lambda (x . int) ...) declares a rest argument named int, which is
     // almost certainly a mistake for the typed argument syntax ((x . int)).
-    static const char* const type_names[] = {"int",
-                                             "string",
-                                             "pair",
-                                             "symbol",
-                                             "float",
-                                             "error",
-                                             "databuffer",
-                                             "lambda",
-                                             "wrapped",
-                                             "array",
-                                             "tree",
-                                             "rational"};
-    for (auto name : type_names) {
-        if (str_eq(rest->symbol().name(), name)) {
-            unrecoverable("rest argument named after type %! For a typed "
-                          "argument, write ((arg . %))",
-                          name,
-                          name);
-        }
+    if (find_arg_type(rest)) {
+        auto name = rest->symbol().name();
+        unrecoverable("rest argument named after type %! For a typed "
+                      "argument, write ((arg . %))",
+                      name,
+                      name);
     }
 }
 
@@ -1948,6 +1947,7 @@ Value* make_string(const char* string)
         auto val = alloc_value();
         val->hdr_.type_ = Value::Type::string;
         val->string().hdr_.mode_bits_ = String::small_string;
+        val->string().len_ = len;
 
         memset(val->string().data_.small_string_.data_, 0, 4);
         memcpy(val->string().data_.small_string_.data_, string, len);
@@ -2577,14 +2577,6 @@ Value* get_var(const char* name)
 
 bool is_boolean_true(Value* val)
 {
-    switch (val->type()) {
-    case Value::Type::integer:
-        return val->integer().value_ not_eq 0;
-
-    default:
-        break;
-    }
-
     return val not_eq get_nil();
 }
 
@@ -2617,7 +2609,65 @@ long hexdec(unsigned const char* hex)
 
 
 
-bool lint_type_check(Value* expr, u8 expected_type, int slot)
+// Entries in the linter's variable list may be:
+// symbol   : an ordinary variable
+// (symbol) : a named function argument
+// nil      : the beginning of a lambda's scope
+static Value* lint_make_argument(Value* sym)
+{
+    return L_CONS(sym, L_NIL);
+}
+
+
+static bool lint_entry_matches(Value* entry, Value* sym)
+{
+    if (entry->type() == Value::Type::cons) {
+        entry = entry->cons().car();
+    }
+    return entry->type() == Value::Type::symbol and
+           entry->symbol().unique_id() == sym->symbol().unique_id();
+}
+
+
+static bool lint_is_local(Value* sym, Value* variable_list)
+{
+    bool found = false;
+    l_foreach(variable_list, [&](Value* entry) {
+        found = found or lint_entry_matches(entry, sym);
+    });
+    return found;
+}
+
+
+// The global function of the same name, if any, isn't the one being called.
+static bool
+lint_is_redefined(Value* sym, Value* variable_list, Protected& gvar_list)
+{
+    return lint_is_local(sym, variable_list) or contains(gvar_list, sym);
+}
+
+
+// Returns the symbol in a quoted symbol expression, otherwise nullptr.
+static Value* lint_quoted_symbol(Value* expr)
+{
+    if (expr->type() == Value::Type::cons) {
+        auto head = expr->cons().car();
+        auto sym = expr->cons().cdr();
+        if (head->type() == Value::Type::symbol and
+            str_eq(head->symbol().name(), "'") and
+            sym->type() == Value::Type::symbol) {
+            return sym;
+        }
+    }
+    return nullptr;
+}
+
+
+static bool lint_type_check(Value* expr,
+                            u8 expected_type,
+                            int slot,
+                            Value* variable_list,
+                            Protected& gvar_list)
 {
     auto arg = get_list(expr, slot + 1);
     if (arg->type() == Value::Type::symbol) {
@@ -2626,14 +2676,8 @@ bool lint_type_check(Value* expr, u8 expected_type, int slot)
         // argument of known type...
         return true;
     }
-    if (expected_type == Value::Type::symbol) {
-        // Special case: quoted symbol
-        if (arg->type() == Value::Type::cons) {
-            if (str_eq(arg->cons().car()->symbol().name(), "'") and
-                arg->cons().cdr()->type() == Value::Type::symbol) {
-                return true;
-            }
-        }
+    if (expected_type == Value::Type::symbol and lint_quoted_symbol(arg)) {
+        return true;
     }
     auto detected_type = arg->hdr_.type();
     if (is_list(arg)) {
@@ -2645,6 +2689,11 @@ bool lint_type_check(Value* expr, u8 expected_type, int slot)
                 // The first element of the list indicates
                 // that the list is a lambda function.
                 detected_type = Value::Type::function;
+            } else if (expected_type == Value::Type::error) {
+                // Any call may return an error, regardless of its signature.
+                return true;
+            } else if (lint_is_redefined(first, variable_list, gvar_list)) {
+                return true;
             } else {
                 auto builtin = __load_builtin(name);
                 if (builtin.second) {
@@ -2695,16 +2744,175 @@ bool lint_type_check(Value* expr, u8 expected_type, int slot)
 }
 
 
+// True if sym refers to a named argument of the innermost lambda. Arguments
+// captured from an enclosing lambda don't count: those are rebound by a
+// synthetic let, and behave like any other variable.
+static bool lint_is_own_argument(Value* sym, Value* variable_list)
+{
+    while (variable_list->type() == Value::Type::cons) {
+        auto entry = variable_list->cons().car();
+        if (entry->type() == Value::Type::nil) {
+            return false;
+        }
+        if (lint_entry_matches(entry, sym)) {
+            return entry->type() == Value::Type::cons;
+        }
+        variable_list = variable_list->cons().cdr();
+    }
+    return false;
+}
+
+
+// Argument substitution does not allow a let to rebind an argument of any
+// enclosing lambda.
+static bool lint_check_let_shadowing(Value* sym, Value* variable_list)
+{
+    bool shadows = false;
+    l_foreach(variable_list, [&](Value* entry) {
+        shadows = shadows or (entry->type() == Value::Type::cons and
+                              lint_entry_matches(entry, sym));
+    });
+    if (shadows) {
+        push_error("let binding % shadows function argument!", sym);
+    }
+    return not shadows;
+}
+
+
+// Argument substitution also rewrites symbols within quoted lists. Returns the
+// first symbol that would be replaced by an argument slot, or nullptr.
+static Value* lint_find_quoted_argument(Value* list, Value* variable_list)
+{
+    if (not is_list(list) or list == L_NIL) {
+        return nullptr;
+    }
+    auto is_sym = [](Value* v, const char* name) {
+        return v->type() == Value::Type::symbol and
+               str_eq(v->symbol().name(), name);
+    };
+    if (is_sym(list->cons().car(), "lambda") or
+        is_sym(list->cons().car(), "fn")) {
+        return nullptr;
+    }
+    while (list not_eq L_NIL) {
+        auto v = list->cons().car();
+        if (is_sym(v, ",")) {
+            // Unquoted code: skip the following expression.
+            list = list->cons().cdr();
+            if (list not_eq L_NIL and is_sym(list->cons().car(), "@")) {
+                list = list->cons().cdr();
+            }
+            if (list == L_NIL) {
+                break;
+            }
+        } else if (v->type() == Value::Type::symbol) {
+            if (lint_is_own_argument(v, variable_list)) {
+                return v;
+            }
+        } else if (auto found = lint_find_quoted_argument(v, variable_list)) {
+            return found;
+        }
+        list = list->cons().cdr();
+    }
+    return nullptr;
+}
+
+
+void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list);
+
+
+// Lints the unquoted code within a quasiquoted list. Upon failure, leaves an
+// error on the operand stack and returns false.
+static bool
+lint_unquoted(Value* list, Value* variable_list, Protected& gvar_list)
+{
+    auto is_sym = [](Value* v, const char* name) {
+        return v->type() == Value::Type::symbol and
+               str_eq(v->symbol().name(), name);
+    };
+    while (list->type() == Value::Type::cons) {
+        if (is_sym(list->cons().car(), ",")) {
+            list = list->cons().cdr();
+            if (list->type() == Value::Type::cons and
+                is_sym(list->cons().car(), "@")) {
+                list = list->cons().cdr();
+            }
+            if (list->type() not_eq Value::Type::cons) {
+                break;
+            }
+            lint(list->cons().car(), variable_list, gvar_list);
+            if (get_op0()->type() == Value::Type::error) {
+                return false;
+            }
+            pop_op();
+        } else if (not lint_unquoted(
+                       list->cons().car(), variable_list, gvar_list)) {
+            return false;
+        }
+        list = list->cons().cdr();
+    }
+    return true;
+}
+
+
+struct LintMaxArgs
+{
+    const char* name_;
+    u8 count_;
+};
+
+
+// Library functions that silently ignore, or misinterpret, excess arguments.
+static constexpr const LintMaxArgs lint_max_args[] = {
+    {"/", 2},         {"-", 2},          {"<", 2},        {">", 2},
+    {"mod", 2},       {"equal", 2},      {"not", 1},      {"abs", 1},
+    {"incr", 1},      {"decr", 1},       {"int", 1},      {"float", 1},
+    {"min", 1},       {"max", 1},        {"bit-and", 2},  {"bit-xor", 2},
+    {"bit-not", 1},   {"cons", 2},       {"car", 1},      {"cdr", 1},
+    {"cadr", 1},      {"cddr", 1},       {"caar", 1},     {"cdar", 1},
+    {"rest", 1},      {"length", 1},     {"reverse", 1},  {"append", 2},
+    {"get", 2},       {"find", 2},       {"contains", 2}, {"filter", 2},
+    {"foreach", 2},   {"sort", 2},       {"apply", 2},    {"assoc", 2},
+    {"lookup", 2},    {"acons", 3},      {"insert", 3},   {"remove", 2},
+    {"replace", 3},   {"split", 2},      {"difference", 2}, {"intersection", 2},
+    {"set", 2},
+};
+
+
+static bool lint_check_max_args(Value* fn_sym, int argc)
+{
+    auto name = fn_sym->symbol().name();
+    for (auto& entry : lint_max_args) {
+        if (str_eq(name, entry.name_)) {
+            if (argc > entry.count_) {
+                push_error("too many args for %! (max %, got %)",
+                           name,
+                           entry.count_,
+                           argc);
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+
+static bool lint_is_call(Value* expr, const char* name)
+{
+    if (not is_list(expr) or expr == L_NIL) {
+        return false;
+    }
+    auto head = expr->cons().car();
+    return head->type() == Value::Type::symbol and
+           str_eq(head->symbol().name(), name);
+}
+
 
 bool lint_find_variable(Value* cv, Value* variable_list, Protected& gvar_list)
 {
     if (cv->type() == Value::Type::symbol) {
-        bool found = false;
-        l_foreach(variable_list, [cv, &found](Value* v) {
-            if (cv->symbol().unique_id() == v->symbol().unique_id()) {
-                found = true;
-            }
-        });
+        bool found = lint_is_local(cv, variable_list);
         l_foreach(gvar_list, [cv, &found](Value* v) {
             if (cv->symbol().unique_id() == v->symbol().unique_id()) {
                 found = true;
@@ -2738,9 +2946,6 @@ void lint_push_arg_error(Value* expr, Value* fn, int arg, u8 exp)
 {
     push_op(make_error(lint_arg_error(expr, fn, arg, exp).c_str()));
 }
-
-
-void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list);
 
 
 // The interpreter gathers call arguments and let bindings into fixed-size
@@ -2779,6 +2984,9 @@ bool lint_check_let_bindings(Value* expr,
         }
         auto sym = get_list(binding, 0);
         if (sym->type() == Value::Type::symbol) {
+            if (not lint_check_let_shadowing(sym, variable_list)) {
+                return false;
+            }
             variable_list = L_CONS(sym, variable_list);
         } else if (is_list(sym)) {
             auto destructure_list = sym;
@@ -2789,6 +2997,9 @@ bool lint_check_let_bindings(Value* expr,
                                        "destructuring let"));
                     return false;
                 }
+                if (not lint_check_let_shadowing(dsym, variable_list)) {
+                    return false;
+                }
                 variable_list = L_CONS(dsym, variable_list);
                 destructure_list = destructure_list->cons().cdr();
             }
@@ -2797,6 +3008,10 @@ bool lint_check_let_bindings(Value* expr,
             auto cdr_sym = sym->cons().cdr();
             if (car_sym->type() == Value::Type::symbol and
                 cdr_sym->type() == Value::Type::symbol) {
+                if (not lint_check_let_shadowing(car_sym, variable_list) or
+                    not lint_check_let_shadowing(cdr_sym, variable_list)) {
+                    return false;
+                }
                 variable_list = L_CONS(car_sym, variable_list);
                 variable_list = L_CONS(cdr_sym, variable_list);
             } else if (car_sym->type() == Value::Type::symbol and
@@ -2811,6 +3026,9 @@ bool lint_check_let_bindings(Value* expr,
                                    lsym,
                                    sym);
                         return false;
+                    } else if (not lint_check_let_shadowing(lsym,
+                                                            variable_list)) {
+                        return false;
                     } else {
                         variable_list = L_CONS(lsym, variable_list);
                     }
@@ -2821,6 +3039,8 @@ bool lint_check_let_bindings(Value* expr,
                                "destructuring let %",
                                lat,
                                sym);
+                    return false;
+                } else if (not lint_check_let_shadowing(lat, variable_list)) {
                     return false;
                 } else {
                     variable_list = L_CONS(lat, variable_list);
@@ -2850,9 +3070,15 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
 
     Protected var_list(variable_list);
 
+    // Let bindings cannot see each other, so their values are checked against
+    // the enclosing scope.
+    auto let_value_scope = variable_list;
+
     bool is_special_form = false;
     bool is_let = false;
     bool is_lambda = false;
+    bool is_progn = false;
+    bool is_while = false;
 
     switch (expr->type()) {
     case Value::Type::symbol:
@@ -2908,9 +3134,29 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                             gvar_list = L_CONS(sym, gvar_list);
                         }
                     }
+                } else if (str_eq(name, "global")) {
+                    l_foreach(expr->cons().cdr(), [&](Value* val) {
+                        auto sym = lint_quoted_symbol(val);
+                        // NOTE: lint_code() already declared top level globals.
+                        if (sym and not lint_is_local(sym, variable_list)) {
+                            gvar_list = L_CONS(sym, gvar_list);
+                        }
+                    });
                 }
 
                 if (str_eq(name, "'") or str_eq(name, "`")) {
+                    if (auto sym = lint_find_quoted_argument(
+                            expr->cons().cdr(), variable_list)) {
+                        push_error("quoted list contains %, which is a "
+                                   "function argument!",
+                                   sym);
+                        return;
+                    }
+                    if (str_eq(name, "`") and
+                        not lint_unquoted(
+                            expr->cons().cdr(), variable_list, gvar_list)) {
+                        return;
+                    }
                     push_op(L_NIL);
                     return; // quoted list
                 } else if (str_eq(name, "macro")) {
@@ -2933,11 +3179,13 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                             expr, variable_list, gvar_list)) {
                         return;
                     }
+                    var_list = variable_list;
                     is_special_form = true;
                     is_let = true;
                 } else if (str_eq(name, "progn")) {
                     // (progn [body])
                     is_special_form = true;
+                    is_progn = true;
                 } else if (str_eq(name, "fn")) {
                     // TODO: syntax checks for low level function primitive
                     is_special_form = true;
@@ -2953,25 +3201,60 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                             "lambda expects arg list in position 1!"));
                         return;
                     }
-                    if (auto rest = variadic_rest_symbol(args)) {
+                    variable_list = L_CONS(L_NIL, variable_list);
+                    var_list = variable_list;
+                    auto rest = variadic_rest_symbol(args);
+                    if (rest) {
                         // Variadic: (lambda (a b . rest) ...) or
                         // (lambda rest ...)
+                        if (find_arg_type(rest)) {
+                            push_error("rest argument named after type %! For "
+                                       "a typed argument, write ((arg . %))",
+                                       rest,
+                                       rest);
+                            return;
+                        }
                         variable_list = L_CONS(rest, variable_list);
                         var_list = variable_list;
                     }
+                    int named_args = 0;
                     while (args->type() == Value::Type::cons) {
                         auto arg_name = args->cons().car();
                         auto arg_sym = arg_name;
                         if (arg_name->type() == Value::Type::cons) {
                             arg_sym = arg_name->cons().car();
-                            // TODO: arg type is in cdr...
+                            auto arg_type = arg_name->cons().cdr();
+                            if (arg_type->type() not_eq Value::Type::symbol or
+                                not find_arg_type(arg_type)) {
+                                push_error("invalid type in lambda arglist: %",
+                                           arg_name);
+                                return;
+                            }
                         }
                         if (arg_sym->type() not_eq Value::Type::symbol) {
                             push_op(
                                 make_error("invalid value in lambda arglist!"));
                             return;
                         }
-                        variable_list = L_CONS(arg_sym, variable_list);
+                        if (rest and lint_entry_matches(rest, arg_sym)) {
+                            push_error(
+                                "rest argument % shadows named argument!",
+                                rest);
+                            return;
+                        }
+                        if (arg_sym->symbol().name()[0] == '&') {
+                            push_error("% unsupported in lambda arglist! For "
+                                       "variadic functions, use (a . rest)",
+                                       arg_sym);
+                            return;
+                        }
+                        if (++named_args > MAX_NAMED_ARGUMENTS) {
+                            push_error("too many named args in lambda (max %)",
+                                       MAX_NAMED_ARGUMENTS);
+                            return;
+                        }
+                        variable_list =
+                            L_CONS(lint_make_argument(arg_sym), variable_list);
                         var_list = variable_list;
                         args = args->cons().cdr();
                     }
@@ -2984,10 +3267,15 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                         return;
                     }
                     is_special_form = true;
+                    is_while = true;
                 } else if (str_eq(name, "defconstant")) {
                     is_special_form = true;
                 } else if (str_eq(name, "await")) {
-                    if (not lint_type_check(expr, Value::Type::promise, 0)) {
+                    if (not lint_type_check(expr,
+                                            Value::Type::promise,
+                                            0,
+                                            variable_list,
+                                            gvar_list)) {
                         push_op(make_error(
                             "await requires input of type promise!"));
                         return;
@@ -2996,7 +3284,11 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                 }
 
                 auto fn = L_NIL;
-                if (not is_special_form) {
+                if (not is_special_form and
+                    not lint_is_redefined(fn_sym, variable_list, gvar_list)) {
+                    if (not lint_check_max_args(fn_sym, length(expr) - 1)) {
+                        return;
+                    }
                     fn = get_var(fn_sym);
                 }
                 if (fn->type() == Value::Type::function) {
@@ -3008,32 +3300,44 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                     auto& fn_var = fn->function();
 
                     if (fn_var.sig_.arg0_type_ not_eq ValueHeader::Type::nil) {
-                        if (not lint_type_check(
-                                expr, fn_var.sig_.arg0_type_, 0)) {
+                        if (not lint_type_check(expr,
+                                                fn_var.sig_.arg0_type_,
+                                                0,
+                                                variable_list,
+                                                gvar_list)) {
                             lint_push_arg_error(
                                 expr, fn, 0, fn_var.sig_.arg0_type_);
                             return;
                         }
                     }
                     if (fn_var.sig_.arg1_type_ not_eq ValueHeader::Type::nil) {
-                        if (not lint_type_check(
-                                expr, fn_var.sig_.arg1_type_, 1)) {
+                        if (not lint_type_check(expr,
+                                                fn_var.sig_.arg1_type_,
+                                                1,
+                                                variable_list,
+                                                gvar_list)) {
                             lint_push_arg_error(
                                 expr, fn, 1, fn_var.sig_.arg1_type_);
                             return;
                         }
                     }
                     if (fn_var.sig_.arg2_type_ not_eq ValueHeader::Type::nil) {
-                        if (not lint_type_check(
-                                expr, fn_var.sig_.arg2_type_, 2)) {
+                        if (not lint_type_check(expr,
+                                                fn_var.sig_.arg2_type_,
+                                                2,
+                                                variable_list,
+                                                gvar_list)) {
                             lint_push_arg_error(
                                 expr, fn, 2, fn_var.sig_.arg2_type_);
                             return;
                         }
                     }
                     if (fn_var.sig_.arg3_type_ not_eq ValueHeader::Type::nil) {
-                        if (not lint_type_check(
-                                expr, fn_var.sig_.arg3_type_, 3)) {
+                        if (not lint_type_check(expr,
+                                                fn_var.sig_.arg3_type_,
+                                                3,
+                                                variable_list,
+                                                gvar_list)) {
                             lint_push_arg_error(
                                 expr, fn, 3, fn_var.sig_.arg3_type_);
                             return;
@@ -3054,6 +3358,14 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                     return;
                 }
                 auto cv = expr->cons().car();
+                if (cv->type() == Value::Type::nil or
+                    cv->type() == Value::Type::string or
+                    cv->type() == Value::Type::fp or
+                    cv->type() == Value::Type::integer or
+                    cv->type() == Value::Type::ratio) {
+                    push_error("% is not a function, in %", cv, expr);
+                    return;
+                }
                 if (not lint_find_variable(cv, variable_list, gvar_list)) {
                     push_error("invalid variable access: %", cv);
                     return;
@@ -3085,6 +3397,13 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                                            set_sym->symbol().name());
                                 return;
                             }
+
+                            if (lint_is_own_argument(set_sym, variable_list)) {
+                                push_error("cannot set function argument %! "
+                                           "Copy it to a let binding first",
+                                           set_sym);
+                                return;
+                            }
                         }
                     }
                 }
@@ -3099,7 +3418,7 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                         auto binding = bindings->cons().car();
                         if (is_list(binding)) {
                             auto v = get_list(binding, 1);
-                            lint(v, variable_list, gvar_list);
+                            lint(v, let_value_scope, gvar_list);
                             if (get_op0()->type() == Value::Type::error) {
                                 return;
                             }
@@ -3113,9 +3432,23 @@ void lint(Value* expr, Value* variable_list, lisp::Protected& gvar_list)
                 expr = expr->cons().cdr(); // arglist isn't code
             }
 
+            const auto first_expr = expr;
+
             while (expr not_eq L_NIL) {
 
                 auto cv = expr->cons().car();
+
+                // An error value has no effect unless something receives it.
+                bool discarded = false;
+                if (is_while) {
+                    discarded = expr not_eq first_expr; // i.e. not the condition
+                } else if (is_let or is_lambda or is_progn) {
+                    discarded = expr->cons().cdr() not_eq L_NIL;
+                }
+                if (discarded and lint_is_call(cv, "error")) {
+                    push_error("result unused, so this does nothing: %", cv);
+                    return;
+                }
 
                 if (not lint_find_variable(cv, variable_list, gvar_list)) {
                     push_error("invalid variable access: %",
@@ -4492,6 +4825,11 @@ static void macroexpand_macro()
     macroexpand();
 
     auto lat = get_op0();
+    if (not is_list(lat)) {
+        // A macro may expand to an atom, a quoted symbol, or an error.
+        return;
+    }
+
     for (; lat not_eq get_nil(); lat = lat->cons().cdr()) {
         auto car_val = lat->cons().car();
         if (is_list(car_val)) {
@@ -6680,26 +7018,28 @@ struct ConstantTabEntryHeader
 };
 
 
-void apropos(const char* match, Vector<const char*>& completion_strs)
+static void
+apropos(const char* match, u32 match_len, Vector<const char*>& completion_strs)
 {
-    StringBuffer<16> ident(match);
-
-    auto handle_completion = [&ident, &completion_strs](const char* intern) {
+    auto handle_completion = [match, match_len, &completion_strs](
+                                 const char* intern) {
         const auto intern_len = PLATFORM.strlen(intern);
-        if (intern_len <= ident.length()) {
+        if (intern_len <= match_len) {
             // I mean, there's no reason to autocomplete
             // to something shorter or the same length...
             return;
         }
 
-        for (u32 i = 0; i < ident.length() and i < intern_len; ++i) {
-            if (ident[i] not_eq intern[i]) {
+        for (u32 i = 0; i < match_len; ++i) {
+            if (match[i] not_eq intern[i]) {
                 return;
             }
         }
 
+        // A builtin's name also shows up in the intern table once it has been
+        // typed, at a different address.
         for (auto& str : completion_strs) {
-            if (str == intern) {
+            if (str == intern or str_eq(str, intern)) {
                 return;
             }
         }
@@ -6721,6 +7061,129 @@ void apropos(const char* match, Vector<const char*>& completion_strs)
             i += sizeof(ConstantTabEntryHeader) + field_size + value_size;
         }
     }
+}
+
+
+void apropos(const char* match, Vector<const char*>& completion_strs)
+{
+    apropos(match, PLATFORM.strlen(match), completion_strs);
+}
+
+
+static bool is_symbol_delimiter(char c)
+{
+    switch (c) {
+    case '[':
+    case ']':
+    case '(':
+    case ')':
+    case ' ':
+    case '\r':
+    case '\n':
+    case '\t':
+    case '\v':
+    case ';':
+    case '"':
+    case '.':
+    case '\'':
+    case '`':
+    case ',':
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+
+Optional<Completion>
+complete(const char* line, u32 cursor, Vector<const char*>& candidates)
+{
+    candidates.clear();
+
+    u32 start = cursor;
+    while (start > 0 and not is_symbol_delimiter(line[start - 1])) {
+        --start;
+    }
+
+    if (start == cursor) {
+        return {};
+    }
+
+    Completion result{start, cursor - start};
+    apropos(line + start, result.prefix_len_, candidates);
+
+    return result;
+}
+
+
+int bracket_depth(const char* code, bool* open_string)
+{
+    int depth = 0;
+    bool in_string = false;
+    bool in_comment = false;
+
+    for (; *code not_eq '\0'; ++code) {
+        const char c = *code;
+
+        if (in_comment) {
+            in_comment = not(c == '\n' or c == '\r');
+            continue;
+        }
+
+        if (in_string) {
+            // The reader has no escapes: the next quote always ends a string.
+            in_string = c not_eq '"';
+            continue;
+        }
+
+        switch (c) {
+        case '"':
+            in_string = true;
+            break;
+
+        case ';':
+            in_comment = true;
+            break;
+
+        case '(':
+        case '[':
+            ++depth;
+            break;
+
+        case ')':
+        case ']':
+            --depth;
+            break;
+        }
+    }
+
+    if (open_string) {
+        *open_string = in_string;
+    }
+
+    return depth;
+}
+
+
+u32 common_extension(Vector<const char*>& candidates, u32 prefix_len)
+{
+    if (candidates.size() == 0) {
+        return 0;
+    }
+
+    const char* first = candidates[0] + prefix_len;
+    u32 len = PLATFORM.strlen(first);
+
+    for (auto& str : candidates) {
+        u32 i = 0;
+        while (i < len and str[prefix_len + i] == first[i]) {
+            ++i;
+        }
+        len = i;
+    }
+
+    return len;
 }
 
 
@@ -6848,7 +7311,7 @@ BUILTIN_TABLE(
            L_EXPECT_OP(0, symbol);
 
            auto found = globals_tree_find(get_op0()->symbol().unique_id());
-           return make_integer(found not_eq nullptr);
+           return make_boolean(found not_eq nullptr);
        }}},
      {"unbind",
       {EMPTY_SIG(0),
@@ -7099,17 +7562,15 @@ BUILTIN_TABLE(
      {"rot13", {SIG1(string, string), builtin_rot13}},
      {"cons", {SIG2(cons, nil, nil), builtin_cons}},
      {"car", {SIG1(nil, cons), builtin_car}},
-     {"first", {SIG1(nil, cons), builtin_car}},
      {"identity", {SIG1(nil, nil), builtin_identity}},
      {"cddr", {SIG1(nil, cons), builtin_cddr}},
      {"cadr", {SIG1(nil, cons), builtin_cadr}},
      {"cdar", {SIG1(nil, cons), builtin_cdar}},
      {"caar", {SIG1(nil, cons), builtin_caar}},
      {"cdr", {SIG1(nil, cons), builtin_cdr}},
-     {"second", {SIG1(nil, cons), builtin_cdr}},
      {"rest", {SIG1(nil, cons), builtin_cdr}},
      {"list", {SIG0(cons), builtin_list}},
-     {"split", {SIG2(list, string, string), builtin_split}},
+     {"split", {SIG2(cons, string, string), builtin_split}},
      {"abs", {SIG1(rational, rational), builtin_abs}},
      {"not", {EMPTY_SIG(1), builtin_logical_not}},
      {"equal", {EMPTY_SIG(2), builtin_comp_equal}},
@@ -7147,7 +7608,7 @@ BUILTIN_TABLE(
      {"apply", {SIG2(nil, function, cons), builtin_apply}},
      {"fill", {SIG2(cons, integer, nil), builtin_fill}},
      {"difference", {SIG2(cons, cons, cons), builtin_difference}},
-     {"union", {SIG2(cons, cons, cons), builtin_union}},
+     {"intersection", {SIG2(cons, cons, cons), builtin_intersection}},
      {"length", {SIG1(integer, nil), builtin_length}},
      {"<", {EMPTY_SIG(2), builtin_comp_less_than}},
      {">", {EMPTY_SIG(2), builtin_comp_greater_than}},

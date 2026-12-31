@@ -12,6 +12,7 @@
 #pragma once
 
 
+#include "skyland/flag.hpp"
 #include "skyland/player/player.hpp"
 
 
@@ -40,6 +41,13 @@ public:
     virtual bool is_friendly() const
     {
         return false;
+    }
+
+
+    // A flag designed by another player, or nullptr.
+    virtual const FlagPixels* custom_flag() const
+    {
+        return nullptr;
     }
 
 

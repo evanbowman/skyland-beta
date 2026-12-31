@@ -12,6 +12,7 @@
 #include "swerveMissile.hpp"
 #include "skyland/entity/explosion/explosion.hpp"
 #include "skyland/room_metatable.hpp"
+#include "skyland/rooms/swerveMissileSilo.hpp"
 #include "skyland/skyland.hpp"
 #include "skyland/sound.hpp"
 
@@ -35,6 +36,13 @@ SwerveMissile::SwerveMissile(RoomCoord origin,
     sprite_.set_texture_index(58 * 2);
 
     sprite_.set_origin({8, 8});
+}
+
+
+
+const char* SwerveMissile::damage_source() const
+{
+    return SwerveMissileSilo::name();
 }
 
 

@@ -39,6 +39,7 @@ class Room;
 class Drone;
 class OffscreenWarning;
 class DecimatorBurst;
+class Emote;
 
 
 
@@ -101,6 +102,13 @@ public:
     }
 
 
+    // See damageSource.hpp
+    virtual const char* damage_source() const
+    {
+        return nullptr;
+    }
+
+
     void kill()
     {
         health_ = 0;
@@ -139,6 +147,12 @@ public:
 
 
     virtual DecimatorBurst* cast_decimator_burst()
+    {
+        return nullptr;
+    }
+
+
+    virtual Emote* cast_emote()
     {
         return nullptr;
     }

@@ -11,6 +11,7 @@
 
 #include "dustStorm.hpp"
 #include "containers/vector.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/island.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/skyland.hpp"
@@ -119,6 +120,7 @@ void DustStorm::update(Time delta)
             }
         }
 
+        DamageSource source(DamageSource::dust_storm);
         for (auto& r : tmp) {
             r->apply_damage(dust_storm_damage);
         }

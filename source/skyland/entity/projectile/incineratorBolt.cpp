@@ -25,6 +25,7 @@
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
 #include "skyland/rooms/forcefield.hpp"
+#include "skyland/rooms/incinerator.hpp"
 #include "skyland/sharedVariable.hpp"
 #include "skyland/sound.hpp"
 #include "skyland/timeStreamEvent.hpp"
@@ -59,6 +60,13 @@ IncineratorBolt::IncineratorBolt(const Vec2<Fixnum>& position,
 
     auto step = direction(fvec(position), fvec(target)) * speed;
     step_vector_ = Vec2<Fixnum>{Fixnum(step.x), Fixnum(step.y)};
+}
+
+
+
+const char* IncineratorBolt::damage_source() const
+{
+    return Incinerator::name();
 }
 
 

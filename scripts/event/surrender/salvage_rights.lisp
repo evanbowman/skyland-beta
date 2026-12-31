@@ -7,7 +7,7 @@
 (lambda (blocks)
   (let ((cnt blocks)
         (taken 0))
-    (while cnt
+    (while (> cnt 0)
       (let (([x . y] (await (sel-input-opponent* nil (format (tr "Take block: (%/%)") (- blocks cnt) blocks)))))
         (let ((took (car (room-load (opponent) x y))))
           (cond
@@ -43,5 +43,7 @@
                (setq cnt (decr cnt))
                (+= taken 1)))))))
     (await (dialog* (format (tr "Accepted surrender, and acquired % blocks!") taken)))
+    ;; on-victory would log a destroyed vessel, and the full payout.
+    (setq on-victory nil)
     (adventure-log-add 62 '())
     (exit 2)))

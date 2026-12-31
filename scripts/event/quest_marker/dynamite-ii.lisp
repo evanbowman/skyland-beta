@@ -54,6 +54,7 @@
                                     (rooms (player)))))))))
       (if (equal c 0)
           (progn
+            (adventure-log-add 85 '())
             (dialog (tr "<c:Mining Chief:20>You lost the explosives along the way? You're lucky to have survived! But sorry, we can't pay you."))
             (setq on-dialog-closed exit))
         (progn

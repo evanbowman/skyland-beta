@@ -65,6 +65,19 @@ struct CharacterStats
 
 
 
+enum class Activity : u8 {
+    idle,
+    walk,
+    heal,
+    fight,
+    plunder,
+    repair,
+    extinguish,
+    count
+};
+
+
+
 struct CompleteCharacterStats
 {
     CharacterStats info_;
@@ -77,6 +90,12 @@ struct CompleteCharacterStats
 
     FavoriteRoomInfo current_room_;
     FavoriteRoomInfo highest_room_[3];
+
+    // See Character::set_cause_of_death()
+    u8 last_room_;
+    Activity last_activity_ : 7;
+    u8 died_away_ : 1;
+    const char* cause_of_death_;
 };
 
 

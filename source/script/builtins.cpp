@@ -941,13 +941,27 @@ Value* builtin_toint(int argc)
                             ratio.divisor_);
     } else if (get_op0()->type() == Value::Type::string) {
         auto str = L_LOAD_STRING(0);
-
-        int accum = 0;
-        while (*str not_eq '\0') {
-            accum = accum * 10 + (*str - '0');
+        const bool negative = *str == '-';
+        if (negative) {
             ++str;
         }
-        return L_INT(accum);
+
+        const s64 limit = (s64)std::numeric_limits<s32>::max() + negative;
+        s64 accum = 0;
+        bool valid = *str not_eq '\0';
+        for (; valid and *str not_eq '\0'; ++str) {
+            if (*str < '0' or *str > '9') {
+                valid = false;
+            } else {
+                accum = accum * 10 + (*str - '0');
+                valid = accum <= limit;
+            }
+        }
+        if (not valid) {
+            return make_error(::format<96>("cannot convert string '%' to int",
+                                           L_LOAD_STRING(0)));
+        }
+        return L_INT(negative ? -accum : accum);
 
     } else if (get_op0()->type() == Value::Type::fp) {
         return L_INT(L_LOAD_FP(0));
@@ -1202,7 +1216,7 @@ Value* builtin_comp_greater_than(int argc)
             op1 = (Float::ValueType)num / div;
         }
 
-        return make_integer(op1 > op0);
+        return make_boolean(op1 > op0);
     }
 
     // Rational comparison
@@ -1212,7 +1226,7 @@ Value* builtin_comp_greater_than(int argc)
         return make_error("arguments must be numeric");
     }
 
-    return make_integer(rational_less(op0_num, op0_div, op1_num, op1_div));
+    return make_boolean(rational_less(op0_num, op0_div, op1_num, op1_div));
 }
 
 
@@ -1497,7 +1511,7 @@ Value* builtin_difference(int argc)
 }
 
 
-Value* builtin_union(int argc)
+Value* builtin_intersection(int argc)
 {
     ListBuilder list;
 
@@ -1588,13 +1602,13 @@ Value* builtin_get(int argc)
 
 Value* builtin_logical_not(int argc)
 {
-    return make_integer(not is_boolean_true(get_op0()));
+    return make_boolean(not is_boolean_true(get_op0()));
 }
 
 
 Value* builtin_comp_equal(int argc)
 {
-    return make_integer(is_equal(get_op0(), get_op1()));
+    return make_boolean(is_equal(get_op0(), get_op1()));
 }
 
 
@@ -1693,7 +1707,7 @@ Value* builtin_comp_less_than(int argc)
         return make_error("arguments must be numeric");
     }
 
-    return make_integer(comp_less_than(get_op1(), get_op0()));
+    return make_boolean(comp_less_than(get_op1(), get_op0()));
 }
 
 
@@ -1860,8 +1874,7 @@ Value* builtin_is_list(int argc)
 Value* builtin_is_boolean(int argc)
 {
     return make_boolean((get_op0()->type() == Value::Type::integer and
-                         (get_op0()->integer().value_ == 1 or
-                          get_op0()->integer().value_ == 0)) or
+                         get_op0()->integer().value_ == 1) or
                         get_op0()->type() == Value::Type::nil);
 }
 

@@ -64,6 +64,9 @@ public:
     void on_collision(Room&, Vec2<u8>) override;
 
 
+    const char* damage_source() const override;
+
+
     void on_collision(Entity& entity) override;
 
 
@@ -107,6 +110,9 @@ public:
     void on_collision(Room&, Vec2<u8>) override;
 
 
+    const char* damage_source() const override;
+
+
 
     void burst(const Vec2<Fixnum>& position, Room& origin_room);
 
@@ -134,6 +140,11 @@ public:
 
 
     void on_collision(Room&, Vec2<u8>) override;
+
+
+    const char* damage_source() const override;
+
+
     void on_collision(Entity&) override;
 
 
@@ -167,6 +178,9 @@ public:
 
 
     void on_collision(Room&, Vec2<u8>) override;
+
+
+    const char* damage_source() const override;
 
 
 

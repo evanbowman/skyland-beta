@@ -38,7 +38,7 @@
                  (visit-strings expr
                                 (lambda (str)
                                   (let ((new-l (cons str strings)))
-                                    (setq strings (union new-l new-l))))
+                                    (setq strings (intersection new-l new-l))))
                                 false))
                exprs))
     (map (lambda (k) (cons k "TODO")) strings)))

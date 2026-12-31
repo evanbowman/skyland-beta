@@ -175,4 +175,4 @@
 ;; thing that could resume execution in an idle state would be an async
 ;; function, which replaces the old stack restores its own stack. Long story
 ;; short, we need to turn off strict mode here.
-(strict-mode 0)
+(strict-mode false)

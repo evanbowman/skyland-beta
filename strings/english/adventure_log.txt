@@ -34,7 +34,7 @@ goblin king attacked after bribe refused.
 island contaminated by infested castle.
 scavenged %@ from infested isle.
 donated core to village, +2 % and +3 crew!
-upgraded all hull to staked hull!
+upgraded all hull to stacked hull!
 collected %@ from forsaken town!
 encountered drone carrier...
 rescued survivor from wrecked ship!
@@ -76,3 +76,15 @@ goblins try to steal decimator back!
 encountered sylph sentry!
 sabotaged imperial toll station!
 donated crewmember to replicant ship....
+found a missing crewmember at a shop!
+found the dog at a shop!
+adopted a stray dog!
+pirate redbeard surrendered!
+anvil annie joined the crew!
+lost all of farmer meyer's trees...
+lost all of the miners' explosives...
+traded castle to the sylph archive!
+ambushed by a mimic ship!
+came to the defense of a village!
+left a village to its fate...
+refused to accept goblin surrender!

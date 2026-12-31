@@ -13,7 +13,7 @@
     (island-configure (opponent) (cdr opt))))
 
 
-(if (choice 2)
+(if (chance 2)
     (secret
      1 12
      (tr "To the earth below, I will not go.")))

@@ -947,6 +947,11 @@ Time cold_boot_penalty();
 
 
 
+// Returns false if the current faction may not build the room.
+bool check_faction_restriction(MetaclassIndex mti);
+
+
+
 bool is_constructible(Island* isle, MetaclassIndex mti);
 
 

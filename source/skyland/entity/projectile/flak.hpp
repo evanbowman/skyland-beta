@@ -53,6 +53,9 @@ public:
     void on_collision(Room&, Vec2<u8>) override;
 
 
+    const char* damage_source() const override;
+
+
     static void
     burst(const Vec2<Fixnum>& position, Room& origin_room, Island* source);
 

@@ -8,7 +8,7 @@ __unused__
 hallado pecio abandonado, no ssse exploró.
 hallado pecio abandonado, ¡encontrado %!
 ¡compradosss dos % a carroñerosss por %@!
-exploradasss ruinasss abandonadas, halladosss %@
+exploradasss ruinasss abandonadas, halladosss %@.
 encuentro con el apessstoso barbarroja, ssoborno fallido.
 encuentro con el apessstoso barbarroja, pagadosss %@.
 encuentro con el apessstoso barbarroja, ssoborno rechazado.
@@ -33,9 +33,9 @@ pagadosss %@ al rey goblin.
 rey goblin atacó trasss rechazar ssoborno.
 isssla contaminada por cassstillo infessstado.
 recuperadosss %@ de isssla infessstada.
-núcleo donado a aldea, +2 % y +3 tripulantesss!
+¡núcleo donado a aldea, +2 % y +3 tripulantesss!
 ¡todo el cassco mejorado a cassco apilado!
-recogidosss %@ de pueblo abandonado!
+¡recogidosss %@ de pueblo abandonado!
 encontrado portadronesss...
 ¡ressscatado sssuperviviente de nave desstruida!
 ¡sssuperviviente feral de nave atacó!
@@ -76,3 +76,15 @@ carroñerosss extorsssionan % en venganza.
 ¡encontrado centinela sssylph!
 ¡sssaboteada essstación de peaje imperial!
 donaste un tripulante a la nave replicante...
+¡encontraste a un tripulante perdido en una tienda!
+¡encontraste al perro en una tienda!
+¡adoptado un perro callejero!
+¡el pirata barbarroja ssse rindió!
+¡annie yunque ssse unió a la tripulación!
+perdidosss todosss losss árbolesss del granjero meyer...
+perdidosss todosss losss explosivosss de losss minerosss...
+¡cassstillo cambiado al archivo sssylph!
+¡emboscadosss por una nave mimética!
+¡acudissste en defensssa de una aldea!
+aldea abandonada a sssu sssuerte...
+¡rechazada la rendición goblin!

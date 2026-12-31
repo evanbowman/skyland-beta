@@ -17,6 +17,7 @@
 #include "skyland/room.hpp"
 #include "skyland/room_metatable.hpp"
 #include "skyland/rooms/cannon.hpp"
+#include "skyland/rooms/flakGun.hpp"
 #include "skyland/rooms/forcefield.hpp"
 #include "skyland/scene/constructionScene.hpp"
 #include "skyland/sound.hpp"
@@ -54,6 +55,13 @@ Flak::Flak(const Vec2<Fixnum>& position,
     static const Float speed = 0.00015f;
     const auto step = direction(fvec(position), fvec(target)) * speed;
     step_vector_ = Vec2<Fixnum>{Fixnum(step.x), Fixnum(step.y)};
+}
+
+
+
+const char* Flak::damage_source() const
+{
+    return FlakGun::name();
 }
 
 

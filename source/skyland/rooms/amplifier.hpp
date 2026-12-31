@@ -92,11 +92,11 @@ public:
 
     void amplify_adjacent()
     {
-        u8 xs = clamp(position().x - 1, 0, 15);
-        u8 ys = clamp(position().y - 1, 0, 15);
+        const u8 xs = clamp(position().x - 1, 0, 15);
+        const u8 ys = clamp(position().y - 1, 0, 15);
 
-        for (u8 x = xs; x < xs + 3; ++x) {
-            for (u8 y = ys; y < ys + 3; ++y) {
+        for (u8 x = xs; x < position().x + 2; ++x) {
+            for (u8 y = ys; y < position().y + 2; ++y) {
                 if (auto r = parent()->get_room({x, y})) {
                     r->amplify(true);
                 }

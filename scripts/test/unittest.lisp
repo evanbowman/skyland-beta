@@ -53,7 +53,10 @@
 
 ;; First, test the functions used in the implementations of the assert
 ;; functions. If they don't work, then the rest is pointless.
-(unless (and (not 0) (not nil))
+(unless (not nil)
+  (error "broken not"))
+
+(when (not 0)
   (error "broken not"))
 
 (when (not 1)
@@ -131,6 +134,7 @@
 (assert-v (boolean? true))
 (assert-v (boolean? false))
 (assert-v (not (boolean? 55)))
+(assert-v (not (boolean? 0)))
 
 (assert-eq 1 (mod 10 3))
 (assert-eq 1/2 (mod 7/2 1))
@@ -320,6 +324,8 @@
   (assert-eq "り" (get str 1))
   (assert-eq "ざ" (get str 7)))
 
+(assert-eq (get "abc" 1) "b")
+
 (setq temp (lisp-mem-string-storage))
 "abc123"
 ;; After allocating the above string, internal string memory should have
@@ -353,10 +359,8 @@
 (assert-eq -2 (apply - (reverse '(3 1))))
 (assert-eq 8640 (apply * (flatten '((1 1 2) 3 (5 (1 1 (2 3) 6) 8)))))
 (assert-eq '(10 11 12 13 14 0 1 2 3 4) (difference (range 0 10) (range 5 15)))
-(assert-eq '(2 3) (union (range 10) '(-1 2 2 3 12 12 14)))
+(assert-eq '(2 3) (intersection (range 10) '(-1 2 2 3 12 12 14)))
 (assert-v ((pos-equalto? 1 5) '(1 5 7)))
-(assert-eq (car '(2 . 3)) (first '(2 . 3)))
-(assert-eq (cdr '(4 . 5)) (second '(4 . 5)))
 
 (end-test)
 
@@ -604,6 +608,21 @@
 (assert-eq (read "(-blahh 1 2 3 4)")
            '(list (if a 1 (list (if a 2 (list (if a 3 (list (if a 4 3)))))))))
 
+;; Macros may expand to something other than a list.
+(macro -last (EXPR)
+       (if (cdr EXPR)
+           (cons '-last (cdr EXPR))
+         (car EXPR)))
+(assert-eq 3 (read "(-last 1 2 3)"))
+(assert-eq '(a 2 b) (read "(a (-last 1 2) (-last b))"))
+(assert-eq ''foo (read "(-last 1 'foo)"))
+
+(macro -fails (EXPR)
+       (if (car EXPR)
+           (error "macro failed")
+         `(when 1 2)))
+(assert-error-status (read "(-fails 1)") "macro failed")
+
 (global 'temp)
 
 (setq temp 9)
@@ -688,8 +707,8 @@
 ;; Test some macros... the reader eagerly expands macros. This is pretty bad,
 ;; but again, macroexpanding stuff during evaluation every time isn't
 ;; sensible...
-(assert-eq (read "(and 1 2 3)") '(if (not 1) () (if (not 2) () (if (not 3) () 1))))
-(assert-eq (read "(or 1 2)") '(if 1 1 (if 2 1 0)))
+(assert-eq (read "(and 1 2 3)") '(if 1 (if 2 3)))
+(assert-eq (read "(or 1 2)") '(let ((--or 1)) (if --or --or 2)))
 (assert-eq (read "(when true nil)") '(if 1 (progn ())))
 (assert-eq (read "(cond ((a 5) 6 7 8) (true nil))")
            '(if (a 5) (progn 6 7 8) (if 1 (progn ()) ())))
@@ -1129,6 +1148,68 @@
 (assert-v (not (and true (or false false))))
 (assert-v (or (and false true) (and true true)))
 
+;; nil is the only false value. Zero is true.
+(defn zero-tests (z)
+  (list (if z 'yes 'no)
+        (not z)
+        (and z z)
+        (or z nil)
+        (cond (z 'yes) (true 'no))
+        (let ((n 0))
+          (while (and z (< n 3))
+            (+= n 1))
+          n)))
+
+(setq temp '(yes nil 0 0 yes 3))
+(assert-eq temp (zero-tests 0))
+(assert-eq temp ((compile zero-tests) 0))
+(assert-eq '(0 0) (filter (lambda (x) x) '(0 nil 0)))
+
+(defn false-tests (a b)
+  (list (equal a b)
+        (< b a)
+        (> a b)
+        (> (float a) (float b))
+        (not a)
+        (or nil (equal a b))
+        (and a (equal a b))))
+
+(setq temp (fill 7 nil))
+(assert-eq temp (false-tests 1 2))
+(assert-eq temp ((compile false-tests) 1 2))
+
+;; and/or return the value that decided the result.
+(defn value-tests (a b)
+  (list (or nil 5)
+        (or a b)
+        (or nil nil b)
+        (or nil nil)
+        (and a b)
+        (and a nil b)
+        (or (or nil a) b)
+        (or nil (or nil b))
+        (and (or nil a) (or nil b))
+        (or (and a nil) (and b a))
+        (or a)
+        (and b)
+        (or nil 'x)
+        (and 'x '(1 2))))
+
+(setq temp '(5 1 2 nil 2 nil 1 2 2 1 1 2 x (1 2)))
+(assert-eq temp (value-tests 1 2))
+(assert-eq temp ((compile value-tests) 1 2))
+
+;; or evaluates each expression at most once.
+(setq temp 0)
+(assert-eq 1 (or (progn (+= temp 1) temp) 5))
+(assert-eq 1 temp)
+
+(assert-v (error? (or (error "x") 1)))
+(assert-v (error? (or nil (error "x"))))
+(assert-v (error? (and 1 (error "x"))))
+
+(unbind 'zero-tests 'false-tests 'value-tests)
+
 (unbind 'side-effect 'temp)
 
 (end-test)
@@ -1274,6 +1355,243 @@
 (assert-v (error? (lint (read "(list 1 12ab)"))))
 (assert-eq nil (lint '(lambda (a (b . int) . rest) (list a b rest))))
 (assert-eq nil (lint '(let (((a . b) (cons 1 2))) (+ a b))))
+
+(end-test)
+
+
+(begin-test "compiler optimizations")
+
+;; Check that a function gives the expected result, both before and after
+;; compiling it.
+(global 'assert-compiled)
+(setq assert-compiled
+      (lambda (expected fn . args)
+        (assert-eq expected (apply fn args))
+        (assert-eq expected (apply (compile fn) args))))
+
+;; A function call where the call instruction is a jump target.
+(let ((f (lambda (x) ((if x reverse length) '(1 2))))
+      (g (lambda (x) (cons 0 ((if x reverse length) '(1 2))))))
+  (assert-compiled '(2 1) f true)
+  (assert-compiled 2 f nil)
+  (assert-compiled '(0 2 1) g true)
+  (assert-compiled '(0 . 2) g nil))
+
+;; Same thing, for pushing to a global variable.
+(global 'compiler-test-var)
+(let ((f (lambda (x)
+           (setq compiler-test-var '(9))
+           (setq compiler-test-var (cons 1 (if x nil compiler-test-var)))
+           compiler-test-var)))
+  (assert-compiled '(1) f true)
+  (assert-compiled '(1 9) f nil))
+(unbind 'compiler-test-var)
+
+;; Merging instructions, where one of them is a jump target.
+(let ((f (lambda (x) (if (or x (equal 1 2)) 'y 'n)))
+      (g (lambda (x) (list (if x 7 5) 5)))
+      (h (lambda (x) (list 5 5 (if x 7 5) 5)))
+      (i (lambda (x) (list (if x 7 5000) 5000)))
+      (j (lambda (x) (list 5000 5000 (if x 7 5000) 5000))))
+  (assert-compiled 'y f true)
+  (assert-compiled 'n f nil)
+  (assert-compiled '(7 5) g true)
+  (assert-compiled '(5 5) g nil)
+  (assert-compiled '(5 5 7 5) h true)
+  (assert-compiled '(5 5 5 5) h nil)
+  (assert-compiled '(7 5000) i true)
+  (assert-compiled '(5000 5000) i nil)
+  (assert-compiled '(5000 5000 7 5000) j true)
+  (assert-compiled '(5000 5000 5000 5000) j nil))
+
+;; Repeated integers, followed by a different one.
+(assert-compiled '(1 5 5 6) (lambda () (list 1 5 5 6)))
+(assert-compiled '(1 500 500 600) (lambda () (list 1 500 500 600)))
+
+;; A variable initialized to nil needs to be reset by each loop iteration.
+(assert-compiled '(nil nil x)
+                 (lambda (n)
+                   (let ((i 0)
+                         (result nil))
+                     (while (< i n)
+                       (let ((tmp nil))
+                         (when (equal i 0)
+                           (setq tmp 'x))
+                         (setq result (cons tmp result)))
+                       (setq i (incr i)))
+                     result))
+                 3)
+
+(assert-compiled '(nil 5 nil)
+                 (lambda (n)
+                   (let ((a nil)
+                         (b n)
+                         (c nil))
+                     (list a b c)))
+                 5)
+
+;; Jumps through nested conditions.
+(let ((f (lambda (a b c)
+           (let ((n 0))
+             (when (and a (not (equal b 2)))
+               (when b
+                 (when c
+                   (setq n (+ n 1)))
+                 (setq n (+ n 10)))
+               (setq n (+ n 100)))
+             n))))
+  (assert-compiled 0 f nil 1 1)
+  (assert-compiled 0 f 1 2 1)
+  (assert-compiled 100 f 1 nil 1)
+  (assert-compiled 110 f 1 1 nil)
+  (assert-compiled 111 f 1 1 1))
+
+(assert-compiled '(3 2)
+                 (lambda (lat stop)
+                   (let ((iter lat)
+                         (result nil))
+                     (while (and iter (not (equal (car iter) stop)))
+                       (when (> (car iter) 1)
+                         (setq result (cons (car iter) result)))
+                       (setq iter (cdr iter)))
+                     result))
+                 '(1 2 3 4 5)
+                 4)
+
+(assert-compiled '(1 (2) 3 (4))
+                 (lambda (v)
+                   (list (caar v) (cdar v) (cadr v) (cddr v)))
+                 '((1 2) 3 4))
+(assert-v (error? ((compile (lambda (v) (caar v))) '(1))))
+(assert-v (error? ((compile (lambda (v) (cddr v))) '(1))))
+(assert-compiled nil (lambda (v) (caar v)) nil)
+(assert-compiled nil (lambda (v) (cadr v)) nil)
+(assert-compiled nil (lambda (v) (cddr v)) nil)
+
+;; A function with more jumps than the optimizer can keep track of.
+(let ((elem '(lambda (z) (list (if z 1 nil) z))))
+  (let ((row (cons 'list (map (lambda (n) elem) (range 10)))))
+    (let ((f (compile (eval (list 'lambda nil
+                                  (cons 'list (map (lambda (n) row) (range 8))))))))
+      (foreach (lambda (fns)
+                 (foreach (lambda (g)
+                            (assert-eq '(nil nil) (g nil))
+                            (assert-eq '(1 2) (g 2)))
+                          fns))
+               (f)))))
+
+(unbind 'assert-compiled)
+
+(end-test)
+
+
+(begin-test "string to int")
+
+(assert-eq 42 (int "42"))
+(assert-eq -5 (int "-5"))
+(assert-eq 0 (int "0"))
+(assert-eq 2147483647 (int "2147483647"))
+(assert-eq (- -2147483647 1) (int "-2147483648"))
+(assert-v (error? (int "2147483648")))
+(assert-v (error? (int "abc")))
+(assert-v (error? (int "3.5")))
+(assert-v (error? (int "-")))
+(assert-v (error? (int "")))
+
+(end-test)
+
+
+(begin-test "lint common mistakes")
+
+(defn assert-lint-ok (expr)
+  (assert-eq nil (lint expr)))
+
+(defn assert-lint-error (expr)
+  (assert-v (error? (lint expr))))
+
+;; Named arguments cannot be assigned...
+(assert-lint-error '(lambda (a) (setq a 9)))
+(assert-lint-error '(lambda ((a . int)) (let ((b 1)) (+= a b))))
+;; ...unless captured by a nested lambda. Rest arguments are fine too.
+(assert-lint-ok '(lambda (n) (lambda () (setq n (+ n 1)) n)))
+(assert-lint-ok '(lambda (a . r) (setq r a)))
+(assert-lint-ok '(lambda (a) (let ((b a)) (setq b 5))))
+
+(assert-lint-error '(lambda (x) (let ((x 5)) x)))
+(assert-lint-error '(lambda (x) (lambda () (let ((x 5)) x))))
+(assert-lint-error '(lambda (x) (let (((x . y) '(1 . 2))) y)))
+(assert-lint-ok '(lambda (x) (lambda (x) x)))
+(assert-lint-ok '(lambda (a . r) (let ((r 6)) r)))
+
+(assert-lint-error '(lambda (name) '(name age)))
+(assert-lint-error '(lambda (name) `(name ,name)))
+(assert-lint-ok '(lambda (name) `(age ,name ,@name)))
+(assert-lint-ok '(lambda (x) (lookup 'x '((x . 1)))))
+
+(assert-lint-error '(/ 100 5 2))
+(assert-lint-error '(append '(1) '(2) '(3)))
+(assert-lint-ok '(let ((append (lambda (a b c) 1))) (append 1 2 3)))
+
+(assert-lint-error '(progn (error "x") 1))
+(assert-lint-ok '(lambda () 1 (error "x")))
+(assert-lint-error '(while 1 (error "x")))
+(assert-lint-ok '(while (error "x") 1))
+
+(assert-lint-error '(case 5 ((1 2) 3)))
+(assert-lint-error '(lambda (a b c d e f) 1))
+(assert-lint-error '(lambda (a &optional b) 1))
+(assert-lint-error '(let ((x 1) (y x)) y))
+(assert-lint-ok '(let* ((x 1) (y x)) y))
+
+;; Return types of two-argument builtins.
+(assert-eq '(pair ? ?) (slice (signature cons) 0 3))
+(assert-lint-error '(abs (cons 1 2)))
+(assert-lint-error '(abs (split "a,b" ",")))
+(assert-lint-ok '(abs (mod 5 2)))
+;; ...but any call may return an error.
+(assert-lint-ok '(error-info (map car '(1))))
+
+;; A local function isn't checked against the builtin that it shadows.
+(assert-lint-ok '(let ((cons (lambda (a) a))) (cons 1)))
+(assert-lint-ok '(let ((abs (lambda (a) a))) (abs "x")))
+(assert-lint-ok '(let ((string (lambda (a) 5))) (abs (string 1))))
+(assert-lint-error '(cons 1))
+
+(assert-lint-error '(lambda () `(a ,(lint-test-undefined 1))))
+(assert-lint-error '(lambda () `(a (b ,@(lint-test-undefined 1)))))
+(assert-lint-error '`(a ,lint-test-undefined))
+(assert-lint-ok '(lambda (x) `(lint-test-undefined (b ,(car x)) ,@(cdr x))))
+
+(assert-lint-error '(lambda ((a . itn)) a))
+(assert-lint-error '(lambda ((a . 5)) a))
+(assert-lint-error '(lambda ((a)) a))
+(assert-lint-error '(lambda (a . int) a))
+(assert-lint-error '(lambda (a . a) a))
+(assert-lint-ok '(lambda ((a . int) (b . rational) . r) (list a b r)))
+
+(assert-lint-ok '(progn (global 'lint-test-a 'lint-test-b) (setq lint-test-b 1)))
+(assert-lint-error '(progn (global 'lint-test-a) (setq lint-test-b 1)))
+
+;; The head of a list in a symbol parameter isn't necessarily a symbol.
+(assert-lint-ok '(bound? ((lambda () 'x))))
+(assert-lint-error '(bound? "x"))
+
+(unbind 'assert-lint-ok 'assert-lint-error)
+
+(end-test)
+
+
+(begin-test "apropos")
+
+(global 'apropos-test-long-prefix-alpha 'apropos-test-long-prefix-beta)
+(setq apropos-test-long-prefix-alpha 1)
+(setq apropos-test-long-prefix-beta 2)
+
+(assert-eq '("apropos-test-long-prefix-alpha")
+           (apropos "apropos-test-long-prefix-a"))
+(assert-eq 2 (length (apropos "apropos-test-long-prefix-")))
+
+(unbind 'apropos-test-long-prefix-alpha 'apropos-test-long-prefix-beta)
 
 (end-test)
 

@@ -90,6 +90,7 @@
          ;; her...
          (setq on-room-destroyed nil))
         ('neutral
+         (adventure-log-add 83 '())
          (dialog-await (tr "Anvil Annie joined your crew!"))
          (exit)))
       (progn
@@ -156,9 +157,10 @@
                                           (rooms (opponent)))))))
 
   (defn/temp opponent-has-weapons ()
-    (apply + (map (lambda (rsym)
-                    (room-count (opponent) rsym))
-                  weapons)))
+    (> (apply + (map (lambda (rsym)
+                       (room-count (opponent) rsym))
+                     weapons))
+       0))
 
   (defn on-room-destroyed (isle sym)
     (when (and (equal isle (opponent)) (not (opponent-has-weapons)))
@@ -174,5 +176,6 @@
           ('neutral
            (coins-add (* (coins-victory) 72/100))
            (score-add (* (coins-victory) 1/4))
+           (adventure-log-add 83 '())
            (dialog-await (tr "Anvil Annie joined your crew!"))
            (exit)))))))

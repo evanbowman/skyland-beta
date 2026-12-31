@@ -33,9 +33,9 @@ pagados %@ al rey goblin.
 rey goblin atacó tras rechazar soborno.
 isla contaminada por castillo infestado.
 recuperados %@ de isla infestada.
-núcleo donado a aldea, +2 % y +3 tripulantes!
+¡núcleo donado a aldea, +2 % y +3 tripulantes!
 ¡todo el casco mejorado a casco apilado!
-recogidos %@ de pueblo abandonado!
+¡recogidos %@ de pueblo abandonado!
 encontrado portadrones...
 ¡rescatado superviviente de nave destruida!
 ¡superviviente feral de nave atacó!
@@ -76,3 +76,15 @@ carroñeros extorsionan % en venganza.
 ¡encontrado centinela sylph!
 ¡saboteada estación de peaje imperial!
 donaste un tripulante a la nave replicante...
+¡encontraste a un tripulante perdido en una tienda!
+¡encontraste al perro en una tienda!
+¡adoptado un perro callejero!
+¡el pirata barbarroja se rindió!
+¡annie yunque se unió a la tripulación!
+perdidos todos los árboles del granjero meyer...
+perdidos todos los explosivos de los mineros...
+¡castillo cambiado al archivo sylph!
+¡emboscados por una nave mimética!
+¡acudiste en defensa de una aldea!
+aldea abandonada a su suerte...
+¡rechazada la rendición goblin!

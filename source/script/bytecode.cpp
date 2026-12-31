@@ -649,6 +649,11 @@ void disassemble(ScratchBuffer* data,
             i += sizeof(Arg1);
             break;
 
+        case Arg0Arg1::op():
+            out += Arg0Arg1::name();
+            i += sizeof(Arg0Arg1);
+            break;
+
         case Arg2::op():
             out += Arg2::name();
             i += sizeof(Arg2);
@@ -916,6 +921,7 @@ u32 instruction_size(Header header)
         MATCH(Arg)
         MATCH(Arg0)
         MATCH(Arg1)
+        MATCH(Arg0Arg1)
         MATCH(Arg2)
         MATCH(PushThis)
         MATCH(Not)

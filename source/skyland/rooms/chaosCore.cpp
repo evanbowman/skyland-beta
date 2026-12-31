@@ -14,6 +14,7 @@
 #include "number/random.hpp"
 #include "skyland/splash.hpp"
 #include "skyland/alloc_entity.hpp"
+#include "skyland/damageSource.hpp"
 #include "skyland/entity/explosion/coreExplosion.hpp"
 #include "skyland/entity/explosion/exploSpawner.hpp"
 #include "skyland/entity/explosion/exploTrail.hpp"
@@ -155,6 +156,7 @@ void ChaosCore::finalize()
         const int xend = clamp(position().x + size().x + 2, 0, 15);
         const int yend = clamp(position().y + size().y + 2, 0, 15);
 
+        DamageSource source(name());
         const SplashReach reach(*parent(), position(), 2, size());
 
         for (u8 x = xstart; x < xend; ++x) {

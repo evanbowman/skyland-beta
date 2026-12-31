@@ -20,7 +20,7 @@
   (progn
     (island-configure
      (opponent)
-     (if (choice 2)
+     (if (chance 2)
          '((cannon 0 13)
            (hull 0 14)
            (power-core 1 13))

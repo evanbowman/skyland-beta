@@ -23,8 +23,8 @@
 
   (let ((str (file-get-line file (+ (mod (hash xy) (file-line-count file)) 1))))
     (let ((kvp (eval (read str))))
-      (opponent-init (first kvp) 'neutral)
-      (island-configure (opponent) (second kvp)))))
+      (opponent-init (car kvp) 'neutral)
+      (island-configure (opponent) (cdr kvp)))))
 
 
 
@@ -97,7 +97,7 @@
                        ;; Switch the current map node to a visited node
                        ;; type, preventing us from talking to the
                        ;; shopkeeper if we return. (empty shop!)
-                       (wg-node-set (first xy) (second xy) 1))
+                       (wg-node-set (car xy) (cdr xy) 1))
                      (exit))))))
 
           (dialog-opts-push (if (> (length (format (tr "describe %") name)) 26)
@@ -114,48 +114,53 @@
 
 
 
-(let ((file (string "/strings/" (lang) "/shop_chat.txt")))
-  (let ((txt (file-get-line file (+ 1 (choice (file-line-count file))))))
-    (defn on-shop-enter ()
 
-      (let ((ret (this)))
+(defn on-shop-enter ()
 
-        (dialog (tr "<c:Shopkeeper:7>What would you like to do?"))
-        (setq on-dialog-closed nil)
+  (let ((ret (this)))
 
-        (dialog-opts-reset)
+    (dialog (tr "<c:Shopkeeper:7>What would you like to do?"))
+    (setq on-dialog-closed nil)
 
-        (dialog-opts-push (tr "shop")
+    (dialog-opts-reset)
+
+    (dialog-opts-push (tr "shop")
+                      (lambda ()
+                        (push-menu "item-shop" '())))
+
+    (if (rooms-damaged (player))
+        (dialog-opts-push
+         (tr "repair")
+         (lambda ()
+           (dialog (tr "<c:Shopkeeper:7>Let me have my repairman come over and assess the damages..."))
+           (setq on-dialog-closed (repairman ret)))))
+
+    (if (not (equal (faction) 'sylph))
+        (dialog-opts-push (tr "retune core")
                           (lambda ()
-                            (push-menu "item-shop" '())))
+                            (dialog (tr "<c:Shopkeeper:7>Core service, eh? Well... I've got this Sylph fellow who showed up last week. Bit odd, claims he can 'retune' your power matrix or some such..."))
+                            (setq on-dialog-closed (core-service ret)))))
 
-        (if (rooms-damaged (player))
-            (dialog-opts-push
-             (tr "repair")
-             (lambda ()
-               (dialog (tr "<c:Shopkeeper:7>Let me have my repairman come over and assess the damages..."))
-               (setq on-dialog-closed (repairman ret)))))
+    (dialog-opts-push (tr "chat")
+                      (lambda ()
+                        (case (dialog-await-choice (tr "<c:Shopkeeper:7>Chat about what?")
+                                                   (tr '("Any news?"
+                                                         "Recent events…"
+                                                         "back")))
+                          (0 (dialog-await (eval-file "/scripts/event/shop/chat_news.lisp")))
+                          (1 (dialog-await (eval-file "/scripts/event/shop/chat_log.lisp"))))
+                        (ret)))
 
-        (if (not (equal (faction) 'sylph))
-            (dialog-opts-push (tr "retune core")
-                              (lambda ()
-                                (dialog (tr "<c:Shopkeeper:7>Core service, eh? Well... I've got this Sylph fellow who showed up last week. Bit odd, claims he can 'retune' your power matrix or some such..."))
-                                (setq on-dialog-closed (core-service ret)))))
-
-        (dialog-opts-push (tr "chat")
-                          (lambda ()
-                            (dialog (tr "<c:Shopkeeper:7>One piece of news that I learned today is: ")
-                                    txt
-                                    (tr "<B:0> Interesting, huh?"))
-                            (setq on-dialog-closed ret)))
-
-        (dialog-opts-push (tr "back") (lambda () nil))))))
+    (dialog-opts-push (tr "back") (lambda () nil))))
 
 
 
-(defn on-fadein ()
-  (dialog
-   (tr (s+ "<c:Shopkeeper:7>Welcome to my shop! Let me know if you see anything you like! "
-           "(When done, use the START menu to return to your sky chart!)")))
+(let ((return-lost-crew (eval-file "/scripts/event/shop/check_lost_crew.lisp")))
+  (defn on-fadein ()
+    (if return-lost-crew
+        (return-lost-crew)
+        (dialog
+         (tr (s+ "<c:Shopkeeper:7>Welcome to my shop! Let me know if you see anything you like! "
+                 "(When done, use the START menu to return to your sky chart!)"))))
 
-  (setq on-dialog-closed on-shop-enter))
+    (setq on-dialog-closed on-shop-enter)))

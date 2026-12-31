@@ -95,6 +95,18 @@ public:
     void receive(const network::packet::FireSync& packet) override;
 
 
+    void receive(const network::packet::FlagSync& packet) override;
+
+
+    void receive(const network::packet::EmoteSent& packet) override;
+
+
+    void receive(const network::packet::RoomUpgraded& packet) override;
+
+
+    const FlagPixels* custom_flag() const override;
+
+
 private:
     void update_health_sync(Time delta);
 
@@ -113,6 +125,13 @@ private:
         u8 fire_index_ = 0;
         u8 trickle_phase_ = 0;
         Time trickle_timer_ = 0;
+
+        // The opponent's flag, and a bitmask of the chunks received so far.
+        FlagPixels flag_ = {};
+        u32 flag_received_ = 0;
+        Time flag_send_wait_ = 0;
+        u8 flag_send_chunk_ = 0;
+        u8 flag_send_passes_ = 0;
     };
 
     DynamicMemory<HealthSync> health_sync_;
@@ -123,6 +142,13 @@ private:
     Time heartbeat_recv_counter_ = 0;
     u16 ping_id_ = 0;
 };
+
+
+
+// Upgrading a block may move other blocks, along with any characters inside,
+// and cancels their movement. Each console calls this after an upgrade, to
+// resend the destinations (or resting positions) of its own characters.
+void transmit_crew_targets(Island& island);
 
 
 

@@ -90,7 +90,7 @@
            (let ((opt (get lore-opts (decr sel))))
              (setq msg (cdr opt))
              (setq lore-opts (remove lore-opts opt)))))))
-    result))
+    (equal result 1)))
 
 
 (defn/c dialog-choice* ((text . string) choices)
@@ -118,7 +118,7 @@
 (defn/c alloc-space ((sym . symbol))
   (let ((size (rinfo 'size sym))
         (iters 4))
-    (while (and iters (not (construction-sites (player) size)))
+    (while (and (> iters 0) (not (construction-sites (player) size)))
       (terrain-set (player) (+ (terrain (player)) 1))
       (setq iters (decr iters)))))
 
@@ -157,6 +157,24 @@
 (defn/c try-commentary ((key . string))
   (when-let ((message (load-commentary key)))
     (await (dialog* message))))
+
+;; Find what a character has to say about recent events. The [adv-log] section of
+;; a character's ini file holds remarks, keyed by adventure log entry id. Reads
+;; the log from the newest entry, up to the first entry with id stop-id (nil to
+;; read the whole log). Returns a list of (log-entry . remark), at most one for
+;; each id.
+(defn/c log-remarks ((file . string) log-entries stop-id)
+  (let ((entries log-entries)
+        (seen nil)
+        (found nil))
+    (while (and entries (not (equal (caar entries) stop-id)))
+      (let ((entry (car entries)))
+        (when (not (contains seen (car entry)))
+          (push seen (car entry))
+          (when-let ((text (read-ini file "adv-log" (string (car entry)))))
+            (push found (cons entry text)))))
+      (setq entries (cdr entries)))
+    found))
 
 (defn/c push-pending-event ((turns . int) (script . string))
   (push pending-events (cons turns script)))
@@ -201,7 +219,7 @@
     (bit-shift-left 1 found)))
 
 (defn/c adv-var-load ((name . symbol))
-  (bit-and adv-var-set (adv-var-mask name)))
+  (not (equal 0 (bit-and adv-var-set (adv-var-mask name)))))
 
 (defn/c adv-var-store ((name . symbol) val)
   (let ((mask (adv-var-mask name)))

@@ -11,6 +11,7 @@
 
 #include "island.hpp"
 #include "alloc_entity.hpp"
+#include "damageSource.hpp"
 #include "entity/explosion/explosion.hpp"
 #include "entity/misc/smokePuff.hpp"
 #include "entity/projectile/projectile.hpp"
@@ -632,6 +633,7 @@ void Island::FireState::update(Island& island, Time delta)
                             RoomProperties::fireproof) {
                             island.fire_extinguish({x, y});
                         } else {
+                            DamageSource source(DamageSource::fire);
                             room->burn_damage(2);
 
                             auto try_spread = [&](u8 x, u8 y) {
@@ -845,6 +847,7 @@ void Island::update(Time dt)
                 lisp::pop_op(); // result
             }
         }
+        c.record_loss();
         c.finalize();
         time_stream::event::CharacterDied e;
         e.x_ = c.grid_position().x;
@@ -1030,6 +1033,17 @@ void Island::update(Time dt)
 
             for (auto& chr : room->characters()) {
                 // The room was destroyed, along with any inhabitants.
+                // RoomDestroyed doesn't cover this by itself: on the other
+                // console, the character may have already left the room.
+                if (network::versus_authority() and
+                    (&owner() == &APP.player() or
+                     chr->owner() == &APP.player())) {
+                    network::packet::ChrDiedV2 packet;
+                    packet.chr_id_.set(chr->id());
+                    packet.near_island_ = this not_eq &APP.player_island();
+                    network::transmit(packet);
+                }
+
                 on_character_died(*chr);
             }
 
@@ -1402,6 +1416,8 @@ void Island::test_collision(Entity& entity)
     if (not island_hitbox.overlapping(entity.hitbox())) {
         return;
     }
+
+    DamageSource source(entity.damage_source());
 
     // Calculate the position of the entity in terms of the island's grid
     // coordinates.
@@ -2565,6 +2581,21 @@ void show_island(Island* island)
 
 
 
+static void write_island_flag(Island& island)
+{
+    if (auto gfx = island.custom_flag_graphics()) {
+        FlagPixels px;
+        px.load_custom(island.layer(), gfx);
+        vram_write_flag(px, island.layer());
+    } else if (&island == APP.opponent_island()) {
+        if (auto px = APP.opponent().custom_flag()) {
+            vram_write_flag(*px, island.layer());
+        }
+    }
+}
+
+
+
 void show_island_interior(Island* island)
 {
     if (script_preload_active()) {
@@ -2574,11 +2605,7 @@ void show_island_interior(Island* island)
     if (island) {
         island->render_interior();
 
-        if (auto gfx = island->custom_flag_graphics()) {
-            FlagPixels px;
-            px.load_custom(island->layer(), gfx);
-            vram_write_flag(px, island->layer());
-        }
+        write_island_flag(*island);
     }
 
     write_custom_graphics();
@@ -2595,11 +2622,7 @@ void show_island_exterior(Island* island)
     if (island) {
         island->render_exterior();
 
-        if (auto gfx = island->custom_flag_graphics()) {
-            FlagPixels px;
-            px.load_custom(island->layer(), gfx);
-            vram_write_flag(px, island->layer());
-        }
+        write_island_flag(*island);
     }
 
     write_custom_graphics();

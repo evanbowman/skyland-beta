@@ -278,6 +278,9 @@
  (setq temp 99)
  (let ((temp 5)) temp) ; => 5
  temp ; => 99
+ A let may not reuse the name
+ of an enclosing function's
+ argument.
 
  (let* ((bindings...)) body)
  Sequential let. Each binding
@@ -302,10 +305,11 @@
  the improper list form.
 
  (if cond then else)
- Conditional. nil and 0
- are false, all other values
- are true:
+ Conditional. nil is false,
+ all other values are true,
+ including 0:
  (if 1 "yes" "no") ; "yes"
+ (if 0 "yes" "no") ; "yes"
  (if nil "yes" "no") ; "no"
 
  (when cond body...)
@@ -358,19 +362,30 @@
  Short-circuit logical AND.
  Returns nil at the first
  false value without
- evaluating the rest.
+ evaluating the rest. If all
+ are true, returns the last
+ value:
+ (and 1 5) ; => 5
 
  (or exprs...)
  Short-circuit logical OR.
- Returns true at the first
- true value without
- evaluating the rest.
+ Returns the first true value
+ without evaluating the rest,
+ or nil if there is none:
+ (or nil 5) ; => 5
 
  (setq symbol value)
  Assigns a value to an
  existing variable. Raises
  an error in strict mode if
  the variable is not bound.
+ You cannot assign a named
+ function argument. Copy it
+ to a let binding first:
+ (lambda (n)
+   (let ((x n))
+     (setq x (+ x 1))
+     x))
 
  (+= symbol value)
  Increment-assign shorthand:
@@ -380,9 +395,10 @@
  (global symbols...)
  Declares one or more global
  variables, initialized to
- nil. Raises an error if
- the symbol is already bound
- in the current scope:
+ nil. Existing globals keep
+ their value. Raises an error
+ if a local variable with the
+ same name exists:
  (global 'x 'y 'z)
 
  (unbind symbols...)
@@ -440,6 +456,8 @@
    (format s n n))
  Type checking is preserved
  through bytecode compilation.
+ Types are only checked in
+ strict mode.
  Use (signature fn) to
  inspect the type signature.
 
@@ -502,7 +520,7 @@
  and, or, when, unless, cond,
  case, and let*.
  For example, (and 1 2 3)
- expands to nested if/not
+ expands to nested if
  expressions, and (case ...)
  expands to nested if/equal.
 
@@ -513,11 +531,16 @@
  Creates a pair:
  (cons 1 2) ; => (1 . 2)
 
- (car pair) / (first pair)
+ (car pair)
  Returns the first element.
 
- (cdr pair) / (second pair)
+ (cdr pair) / (rest pair)
  Returns the second element.
+ For a list, that's the rest
+ of the list. Use cadr for
+ the second item:
+ (cdr '(1 2 3))  ; => (2 3)
+ (cadr '(1 2 3)) ; => 2
 
  (caar lst)
  Shorthand: (car (car lst))
@@ -562,6 +585,8 @@
  receives pairs of elements:
  (map cons '(1 2) '(3 4))
  ; => ((1 . 3) (2 . 4))
+ The lists should have the
+ same length.
 
  (filter pred lst)
  Returns elements for which
@@ -598,6 +623,9 @@
  Returns the index of val,
  or nil if not found:
  (find 3 '(1 2 3)) ; => 2
+ For a membership test that
+ returns true or nil, use:
+ (contains '(1 2 3) 1) ; => 1
 
  (get lst index)
  Returns the element at
@@ -633,11 +661,12 @@
  ; => (10 11 12 13 14
  ;     0 1 2 3 4)
 
- (union a b)
+ (intersection a b)
  Returns elements of b that
  are in a:
- (union (range 10)
-        '(-1 2 2 3 12))
+ (intersection
+   (range 10)
+   '(-1 2 2 3 12))
  ; => (2 3)
 
 
@@ -812,6 +841,12 @@
  Converts to an integer.
  Works on strings:
  (int "42") ; => 42
+ (int "-5") ; => -5
+ Returns an error if a string
+ is not a whole decimal
+ number, or doesn't fit in
+ 32 bits:
+ (int "abc") ; => error
 
  (float v)
  Converts to a float.
@@ -838,12 +873,16 @@
  Works on all types:
  (equal '(1 2) '(1 2)) ; 1
  (equal '(1 2) '(1 3)) ; nil
+ Values of different types
+ are never equal:
+ (equal 1 1.0) ; nil
+ True is 1, false is nil.
 
  (not v)
- Logical negation. nil and 0
- are false, everything else
- is true:
- (not 0)   ; => true
+ Logical negation. nil is
+ false, everything else is
+ true, including 0:
+ (not 0)   ; => nil
  (not nil) ; => true
  (not 1)   ; => nil
 
@@ -874,9 +913,10 @@
  ARITHMETIC:
 
  (+ args...) Addition.
- (- args...) Subtraction.
+ (- a b) Subtraction.
+ (- a) Negation.
  (* args...) Multiplication.
- (/ args...) Division.
+ (/ a b) Division.
 
  All four operations work
  with integers, ratios, and
@@ -899,7 +939,7 @@
 
  (abs n)
  Absolute value. Works on
- ints, ratios, and floats:
+ ints and ratios:
  (abs -5)   ; => 5
  (abs -5/2) ; => 5/2
 
@@ -988,6 +1028,19 @@
  expression. Returns an error
  value describing the problem
  if the syntax is invalid.
+ Also catches some valid code
+ that won't do what you want:
+ * setq of a function argument
+ * let binding with the same
+   name as an argument
+ * quoted list containing an
+   argument's name (it would
+   be replaced by $0, etc.)
+ * (find ...) as a condition
+ * too many arguments passed
+   to common functions
+ * an (error ...) whose result
+   isn't used
 
  (lint-file path)
  Lints an entire file.

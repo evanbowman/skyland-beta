@@ -562,6 +562,10 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
 
     case AnimState::begin_fade: {
         if (opponent_defeated) {
+            // The rooms of a sinking island are cleared once it scrolls
+            // offscreen, so record this first. Someone recorded here may still
+            // die onboard, but is only recorded once.
+            Character::record_crew_left_behind();
             invoke_hook("on-victory");
         }
         anim_state_ = AnimState::begin_fade2;
@@ -665,7 +669,8 @@ ScenePtr PlayerIslandDestroyedScene::update(Time delta)
             room->unset_target();
         }
 
-        if (is_player_island(island_)) {
+        if (opponent_defeated) {
+            Character::record_crew_left_behind();
             invoke_hook("on-victory");
 
             for (auto& room : APP.player_island().rooms()) {
