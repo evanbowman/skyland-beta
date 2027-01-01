@@ -102,8 +102,8 @@
                         (floor (/ (coins) 2)))))))
   (defn on-converge ()
     (setq on-converge nil)
-    (let ((msg (string (tr "<c:Goblin Queen:40>#cackle# You're tressspasssing in my territory! ")
-                       (format (tr "I demand a tribute of %@! Pay!")
+    (let ((msg (string (tr "<c:Goblin Queen:40>You are tressspasssing in my territory. ")
+                       (format (tr "The tribute isss %@. Pay it, and you may leave.")
                                val))))
       (if (dialog-await-binary-q-w/lore msg
                                         (format (tr "I'll pay… (%@)") val)
@@ -118,7 +118,7 @@
         (progn
           (opponent-mode 'hostile)
           (adventure-log-add 32 '())
-          (dialog (tr "<c:Goblin Queen:40>Thatsss not enough! Letsss sssee if theresss anything we can take!!")))
+          (dialog (tr "<c:Goblin Queen:40>That'sss not enough. Let usss sssee what elssse you have...")))
         (progn
           (coins-add (- val))
           (adventure-log-add 31 (list val))
@@ -131,7 +131,7 @@
 (defn on-dialog-declined ()
   (opponent-mode 'hostile)
   (adventure-log-add 33 '())
-  (dialog (tr "<c:Goblin Queen:40>UNACCEPTABLE!! PREPARE FOR BOARDING!!!")))
+  (dialog (tr "<c:Goblin Queen:40>How disssappointing... Board them.")))
 
 
 (defn on-room-destroyed (isle sym)
