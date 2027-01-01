@@ -80,7 +80,7 @@
   (let* ((hired (map (lambda (entry) (get entry 2)) (filter (car-equalto? 27) adventure-log)))
          (lost (filter (lambda (info) (contains hired (lookup 'id info))) crew-lost)))
     (when lost
-      (dialog-await (tr "<c:Mercenary:17> Oy, we met before, right? What happened to the last mercenary we hired out to you? <B:0> No matter, did he fight well?"))))
+      (dialog-await (tr "<c:Mercenary:17> Oi, we met before, right? What happened to the last mercenary we hired out to you? <B:0> No matter, did he fight well?"))))
 
   (if (dialog-await-y/n (format (tr "One of the mercenaries offers to join you crew, for a cost of %@. Accept offer?")
                                 (* 400 (zone))))
