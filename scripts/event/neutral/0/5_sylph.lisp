@@ -47,7 +47,7 @@
                                     (tr "Welcome aboard!")
                                     (tr "Not today.")
                                     (tr '(("field research?" .
-                                           "<c:Sylph Researcher:49>We document adaptation strategies - how humans build efficiently, manage with limited resources. <B:0> The Conclave thought understanding survival methods might help our cities. <B:0> <d:800> I told them their defenses were inadequate. They didn't listen. <B:0> Maybe I didn't explain it right. Maybe they thought I was... condescending."))))
+                                           "<c:Sylph Researcher:49>I'm writing a paper on how humans get by with so little. The Conclave thinks it could help our own cities. <B:0> I told the villagers that their walls wouldn't survive a raid, but they didn't listen... <B:0> I'd just spent three weeks measuring their chimneys, so they probably thought I was a bit odd."))))
       (on-dialog-accepted)
       (on-dialog-declined)))
 
@@ -60,7 +60,7 @@
    (lambda (x y _)
      (chr-del (opponent) 1 12)
      (chr-new (player) x y 'neutral '((race . 4) (icon . 49)))
-     (dialog (tr "<c:Sylph Researcher:49>Thank you. <B:0> <d:600> I keep thinking - if I'd phrased it differently, shown them the calculations in a way they'd understand... <B:0> <d:800> But I presented it like a research paper. To people fighting for survival every day. <B:0> They needed practical help, not observations."))
+     (dialog (tr "<c:Sylph Researcher:49>Thank you. You know, I gave the villagers a whole presentation about raiders... <B:0> I even made charts! <B:0> I should have just helped them build a wall."))
      (adventure-log-add 15 '())
      (defn on-dialog-closed ()
        (setq on-dialog-closed nil)

@@ -6,7 +6,7 @@
 
 (dialog (tr "Your castle sails through a dense bank of clouds, and when the mist finally clears... <B:0>")
         " <b:/scripts/data/img/sylph_archive.img.bin> "
-        (tr "An impossible sight emerges - massive walls of ancient stonework stretch upward as far as you can see, flanking a narrow chasm that seems to have no bottom. <B:0> Your island drifts forward, a tiny speck between towering structures of ornate masonry and bronze. <B:0> A sudden voice crackles over your radio, precise and formal..."))
+        (tr "You've never seen anything like it! Stone walls tower over both sides of your island, and you can't see the top, or the bottom... <B:0> Your island drifts through the gap, looking smaller than it ever has. <B:0> A very formal voice comes over the radio..."))
 
 
 (opponent-init 4 'hostile)
@@ -15,7 +15,7 @@
 (flag-show (opponent) flag-id-sylph)
 
 (defn on-fadein ()
-  (dialog (tr "<c:Sylph Archivist:21>Greetings, traveller. Few outsiders reach the Central Archive of the Sylph Conclave. <B:0> We have observed your fortress with great interest. Your configuration of technology, your adaptations to the changing skies... they represent solutions we would not have designed. Our archive seeks to document all knowledge of sky survival. Your castle's design holds valuable insights for our studies. <B:0> We propose an exchange. Allow us to keep your current fortress for our archives. In return, we offer one of our own warships. Your crew would transfer completely. Nothing would be lost but the structure itself..."))
+  (dialog (tr "<c:Sylph Archivist:21>Greetings, traveller, and welcome to the Central Archive. We do not get many visitors. <B:0> We have been admiring your castle. Our own engineers would never have built such a thing... We would like to keep it. <B:0> In exchange, we offer you one of our warships. Your crew may go with you, but the castle, and everything built on it, would stay here. <B:0> We would take very good care of it."))
   (dialog-setup-binary-q (tr "Accept the exchange.") (tr "Decline and leave.")))
 
 

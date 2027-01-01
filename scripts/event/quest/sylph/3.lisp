@@ -16,7 +16,7 @@
 (defn on-converge ()
   (setq on-converge nil)
   (dialog
-   (tr "<c:Sylph Relay:25>This is Research Platform Delta broadcasting emergency evacuation request. <B:0> Current situation: core crystal degradation exceeded safety thresholds forty-two minutes ago. Platform now operating on reserve power. <B:0> Personnel status: three researchers remain on station. Primary evacuation vessel delayed due to storm interference. <B:0> Calculating... nearest Conclave rescue ship is eight hours distant. Our power reserves project complete failure in approximately six hours. <B:0> Your vessel appears within range. We are transmitting precise coordinates and approach vectors. <B:0> Time is... a factor."))
+   (tr "<c:Sylph Relay:25>AUTOMATED MESSAGE. Research Platform Delta requests evacuation. <B:0> Core crystal failing. Running on reserve power. <B:0> Three staff aboard. Nearest rescue ship: eight hours. Reserve power: six hours. <B:0> If you can hear this message, you are close enough to help. Coordinates follow. <B:0> Message repeats."))
 
   (defn on-dialog-closed ()
     (let ((m (eval-file "/scripts/event/quest/make_quest_marker.lisp")))

@@ -21,9 +21,9 @@
   (dialog (tr "<c:Conclave Elder:51>Aestria was among the first cities we lifted from the mountains. <B:0> The archive lights are dark now... sad to see it like this."))
 
   (defn on-dialog-closed ()
-    (dialog (tr "<c:Conclave Elder:51> The Conclave believes documentation will save us. Careful observation. Measured response. <B:0> But our cities go dark while we _debate_. <B:0> The particle lance... I never meant for you to merely retrieve it..."))
+    (dialog (tr "<c:Conclave Elder:51>Our cities are going dark, one after another, and the Conclave's answer is to hold another meeting... <B:0> I have been to all of the meetings. <B:0> So I must confess, I did not bring you here only to retrieve the lance."))
     (defn on-dialog-closed ()
-      (dialog (tr "<c:Conclave Elder:51>This device can cut through anything. Focused properly, it could pierce the dark castle within the storm. <B:0> I brought this plan to the Conclave. They called it reckless. Unproven. <B:0> But there is no time left for study, we must act!"))
+      (dialog (tr "<c:Conclave Elder:51>This lance can cut through anything, even the walls of the dark castle inside the storm. <B:0> I told the Conclave so, and they called the idea reckless. Perhaps they are right! <B:0> But I would like to try it anyway, and I need your help."))
       (defn on-dialog-closed ()
 
         (alloc-space 'particle-lance)

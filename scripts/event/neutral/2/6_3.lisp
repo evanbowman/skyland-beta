@@ -8,7 +8,7 @@
 (dialog
  (tr "Your navigational instruments begin behaving strangely, their readings pulled toward a point far below. <B:0> ")
  "<b:/scripts/data/img/crashed_city.img.bin>"
- (tr "Descending through the clouds, you catch glimpses of white stone and still-glowing runes. <B:0>")
+ (tr "You drop below the clouds, and see white stone, and runes that are still glowing... <B:0>")
  (tr "You discover a fallen Sylph city, partially submerged in the ash..."))
 
 (weather-set weather-id-ash)
@@ -25,7 +25,12 @@
 
 (defn on-converge ()
   (setq on-converge nil)
-  (await (dialog* (tr "Though long deserted, ancient machinery still hums within the ruins, crystal matrices pulsing with unfamiliar energy. <B:0> Most of the city's systems have failed, but a few chambers still maintain their enigmatic purpose... <B:0> Among the ruins, you discover an intricate device of crystal and warm brass, its surfaces etched with flowing Sylph script.")))
+  (await (dialog* (tr "Nobody has lived here for a long time, but some of the machines are still running... <B:0> ")
+                  (case (faction)
+                    ('goblin (tr "Your crew is already arguing over who gets what! <B:0> "))
+                    ('sylph (tr "Nobody in your crew wants to say anything. This was somebody's home... <B:0> "))
+                    (else (tr "I guess no one would mind if you took a look around... <B:0> ")))
+                  (tr "You find a strange device, made of crystal and brass.")))
   (alloc-space 'phase-shifter)
   (let ((xy (await (sel-input* 'phase-shifter (tr "Place phase-shifter (1x3)")))))
     (room-new (player) (list 'phase-shifter (car xy) (cdr xy)))

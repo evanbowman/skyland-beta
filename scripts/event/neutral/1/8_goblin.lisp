@@ -7,7 +7,7 @@
 
 (dialog
  "<b:/scripts/data/img/flares.img.bin>"
- (tr "You spot strange flares arcing between the clouds... <B:0> A lone goblin perches atop a makeshift balloon, studying the patterns of island movements!"))
+ (tr "You see colorful flares shooting up through the clouds. They're coming from a goblin, keeping watch from a homemade balloon!"))
 
 (opponent-init -3 'neutral)
 

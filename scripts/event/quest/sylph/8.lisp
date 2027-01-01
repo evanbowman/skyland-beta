@@ -6,7 +6,7 @@
 
 (dialog
  "<b:/scripts/data/img/ornate.img.bin>"
- (tr "An impossibly large Sylph city emerges from the clouds. Before you can react, your radio crackles with coordinates and docking instructions... <B:0> ")
+ (tr "An enormous Sylph city emerges from the clouds, with canals and gardens under a glass dome... <B:0> Before you've even called them, docking instructions come in over the radio. You have to admit, it's impressive! <B:0> ")
  "<b:/scripts/data/img/sylph_conclave.img.bin>"
  (tr "You're guided into the innermost chambers, where you meet the Sylph High Conclave..."))
 
@@ -22,16 +22,16 @@
 (defn on-converge ()
   (setq on-converge nil)
   (let ((request (string
-                  (tr "<c:Conclave Elder:51>We have monitored your vessel's progress, your fortress demonstrates... adaptability. <B:0> This quality is required for a matter of immediate concern. <B:0>")
-                  (tr "City Aestria has ceased all transmissions. Core crystal failure - complete power loss. <B:0> The city carried a particle lance, mining technology from our mountain era. In trained hands, merely a tool. <B:0> In desperate or ignorant hands... the device destabilizes catastrophically. <B:0>")
-                  (tr "We cannot allow scavengers to claim what remains. You will retrieve the particle lance before the city falls into the wrong hands."))))
+                  (tr "<c:Conclave Elder:51>We have been following your journey. You have lasted longer than we expected! <B:0>")
+                  (tr "One of our cities, Aestria, has gone silent. Its core crystal failed, and it has no power left. <B:0> There is still a particle lance in the city. It is only an old mining tool, but it is very dangerous if you do not know how to use it. <B:0>")
+                  (tr "Scavengers will find it soon. We would like you to get there first."))))
     (if (dialog-await-binary-q-w/lore request
                                       (tr "We'll retrieve it.")
                                       (tr "Sorry, we can't.")
                                       (tr '(("Particle lance?" .
-                                             "<c:Conclave Elder:51>An adapted bore-beam designed for extracting ore from dense mountain deposits. <B:0> Its focused particle stream can cut through virtually any material. <B:0> If mishandled or damaged, the containment field collapses. The resulting energy release is... significant.")
+                                             "<c:Conclave Elder:51>We used it to cut ore out of the mountains. It will go through almost anything. <B:0> It will also explode if it is damaged, so I would like to be there when you pick it up.")
                                             ("Why us?" .
-                                             "<c:Conclave Elder:51>Our own vessels are engaged in evacuations and core stabilization efforts across multiple cities. <B:0> You are capable, and more importantly, you are proximate. <B:0> Time is not on our side."))))
+                                             "<c:Conclave Elder:51>Our own ships are all busy, evacuating cities and repairing cores. <B:0> You are the closest, and you seem to know what you are doing."))))
         (on-dialog-accepted)
         (on-dialog-declined))))
 
@@ -44,11 +44,11 @@
           (adventure-log-add 63 '())
           (push qids 8)
           (push quests (cons "particle_lance.lisp" m))
-          (dialog (tr "<c:Conclave Elder:51>The coordinates have been transmitted to your navigation system. <B:0> I will accompany you personally to ensure proper handling of the device."))
+          (dialog (tr "<c:Conclave Elder:51>I have marked Aestria on your sky chart, with an *. <B:0> I will be coming with you. Somebody has to make sure that the lance is handled properly."))
           (defn on-dialog-closed ()
             (setq on-dialog-closed nil)
             (find-crew-slot-cb
-             (tr "<c:Conclave Elder:51>Your fortress layout is... unconventional. I will need a position from which to work.")
+             (tr "<c:Conclave Elder:51>I do not see anywhere for me to work. We will have to make some space.")
              'ladder
              (tr "Place block (1x2):")
              (lambda (x y _)
@@ -57,8 +57,8 @@
                (defn on-dialog-closed ()
                  (exit))))))
         (progn
-          (dialog (tr "<c:Conclave Elder:51>Unfortunate. The navigation data indicates you lack sufficient range to reach City Aestria before the storm front overtakes it. <B:0> We will seek alternative solutions."))))))
+          (dialog (tr "<c:Conclave Elder:51>I am sorry. The storm will reach Aestria before you can. We will have to think of something else."))))))
 
 (defn on-dialog-declined ()
-  (dialog (tr "<c:Conclave Elder:51>Your caution is noted..."))
+  (dialog (tr "<c:Conclave Elder:51>Very well. We will ask somebody else."))
   (setq on-dialog-closed exit))

@@ -1,4 +1,4 @@
-'(("You spot strange flares arcing between the clouds... <B:0> A lone goblin perches atop a makeshift balloon, studying the patterns of island movements!" . "Divisas extrañas bengalas trazando arcos entre las nubes... <B:0> ¡Un goblin solitario se encarama sobre un globo improvisado, estudiando los patrones de movimiento de las islas!")
+'(("You see colorful flares shooting up through the clouds. They're coming from a goblin, keeping watch from a homemade balloon!" . "Ves bengalas de colores subiendo entre las nubes. ¡Las lanza un goblin, que vigila desde un globo casero!")
 ("<c:Spotter:45>Sssaw your ship from my watching post! Been tracking island pathsss, marking which ones are ripe for raiding. Know all the bessst hunting groundsss!" . "<c:Vigía:45>¡Vi tu nave dessde mi puessto de vigilancia! Llevo rastreando rutasss de islasss, marcando cuálesss están maduras para sssaquear. ¡Conozco losss mejoresss cotos de caza!")
 ("He seems harmless, invite him aboard?" . "Parece inofensivo, ¿invitarlo a bordo?")
 ("Welcome aboard!" . "¡Bienvenido a bordo!")

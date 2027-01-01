@@ -108,7 +108,7 @@
       (if (dialog-await-binary-q-w/lore msg
                                         (format (tr "I'll pay… (%@)") val)
                                         (tr "No way!")
-                                        (tr '(("Goblin Queen?" . "It's said that she began as a promising Ashwalker Apprentice, studying ancient technology and surface lore. But where other monks sought to contain and guard dangerous artifacts, she saw opportunities for power. She began experimenting with forbidden technologies, particularly the controlled growth of mycelium... <B:0> What should we do?"))))
+                                        (tr '(("Goblin Queen?" . "They say that she was one of the Ashwalkers' best apprentices. The monks lock dangerous things away, but she wanted to use them... <B:0> She taught herself to grow mycelium, and to control it, which most captains wouldn't dare to try. <B:0> What should we do?"))))
           (on-dialog-accepted)
           (on-dialog-declined))))
 

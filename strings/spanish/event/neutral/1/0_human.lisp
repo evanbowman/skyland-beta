@@ -1,5 +1,5 @@
 '(("You discover a fortress inhabited by some mercenaries..." . "Descubres una fortaleza habitada por unos mercenarios...")
-("One of the mercenaries offers to join you crew, for a cost of %@. Accept offer?" . "Uno de los mercenarios se ofrece a unirse a tu tripulación, por un coste de %@. ¿Aceptar?")
+("One of the mercenaries offers to join your crew, for a cost of %@. Accept offer?" . "Uno de los mercenarios se ofrece a unirse a tu tripulación, por un coste de %@. ¿Aceptar?")
 ("<c:Mercenary:17> Oi, we met before, right? What happened to the last mercenary we hired out to you? <B:0> No matter, did he fight well?" . "<c:Mercenario:17> Oye, ya nos conocemos, ¿no? ¿Qué fue del último mercenario que te alquilamos? <B:0> Da igual, ¿luchó bien?")
 ("You cannot afford to pay. The mercenaries become impatient, and cut the transmission." . "No puedes permitirte pagar. Los mercenarios se impacientan y cortan la transmisión.")
 ("<c:Mercenary:17> Ahoy! Ready to knock some heads!?" . "<c:Mercenario:17> ¡Ahoy! ¿¡Listos para repartir leña!?")

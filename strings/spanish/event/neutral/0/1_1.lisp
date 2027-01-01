@@ -1,4 +1,4 @@
-'(("A small but heavily fortified island appears on your scanners. Scattered debris floats nearby - twisted metal and charred wood from recent conflicts..." . "Una isla pequeña pero fuertemente fortificada aparece en tus escáneres. Restos dispersos flotan cerca - metal retorcido y madera carbonizada de conflictos recientes...")
+'(("A small island appears up ahead, with an awful lot of weapons on it, and wreckage floating all around..." . "Una pequeña isla aparece más adelante, con una cantidad tremenda de armas, y restos flotando por todas partes...")
 ("Your opponent has locked weapons, prepare for battle!" . "¡Tu oponente ha fijado armas, prepárate para la batalla!")
 ("<c:Anvil Annie:44>Broke, eh? Well, Sweet Bertha doesn't work for free! Time to collect your scrap as payment instead!" . "<c:Annie Yunque:44>¿Sin blanca, eh? ¡Pues la dulce Bertha no trabaja gratis! ¡Hora de cobrarme con tu chatarra!")
 ("<c:Anvil Annie:44>There we go! See how easy that was? Now get out of my airspace before I change my mind!" . "<c:Annie Yunque:44>¡Ya está! ¿Ves qué fácil? ¡Ahora largo de mi espacio aéreo antes de que cambie de opinión!")

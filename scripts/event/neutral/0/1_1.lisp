@@ -16,7 +16,7 @@
 (tr-bind-current)
 
 (dialog
- (tr "A small but heavily fortified island appears on your scanners. Scattered debris floats nearby - twisted metal and charred wood from recent conflicts..."))
+ (tr "A small island appears up ahead, with an awful lot of weapons on it, and wreckage floating all around..."))
 
 
 (opponent-init 7 'neutral)

@@ -20,7 +20,7 @@
 
 
 (defn on-converge()
-  (dialog (tr "<c:Scavenger:35>Ssso... we meet again! <B:0> Did you think we'd just forget what you did to usss? <B:0> We've spent hours gathering friendsss and better weaponsss. <B:0> Now, you can pay us back... with interessst!"))
+  (dialog (tr "<c:Scavenger:35>Hey, it'sss you! Remember usss? You took our ssstuff and didn't pay for it! <B:0> Well, we told all our friendsss about you, and they brought gunsss! <B:0> The price wasss 1300@. With the late fee, it'sss 2800@!"))
   (setq on-converge nil)
 
   (dialog-opts-reset)

@@ -5,7 +5,7 @@
 ("I'll pay… (%@)" . "Pagaré… (%@)")
 ("No way!" . "¡Ni hablar!")
 ("Goblin Queen?" . "¿Reina Goblin?")
-("It's said that she began as a promising Ashwalker Apprentice, studying ancient technology and surface lore. But where other monks sought to contain and guard dangerous artifacts, she saw opportunities for power. She began experimenting with forbidden technologies, particularly the controlled growth of mycelium... <B:0> What should we do?" . "Se dice que empezó como una prometedora aprendiz Ashwalker, estudiando tecnología antigua y el saber de la superficie. Pero donde otros monjes buscaban contener y custodiar artefactos peligrosos, ella vio oportunidades de poder. Comenzó a experimentar con tecnologías prohibidas, en particular el cultivo controlado de micelio... <B:0> ¿Qué hacemos?")
+("They say that she was one of the Ashwalkers' best apprentices. The monks lock dangerous things away, but she wanted to use them... <B:0> She taught herself to grow mycelium, and to control it, which most captains wouldn't dare to try. <B:0> What should we do?" . "Dicen que fue una de las mejores aprendices de los Ashwalker. Los monjes guardan bajo llave las cosas peligrosas, pero ella quería usarlas... <B:0> Aprendió por su cuenta a cultivar micelio, y a controlarlo, algo que la mayoría de los capitanes no se atrevería a intentar. <B:0> ¿Qué hacemos?")
 ("<c:Goblin Queen:40>That'sss not enough. Let usss sssee what elssse you have..." . "<c:Reina Goblin:40>Essso no es sssuficiente. Veamosss qué másss tienesss...")
 ("The Goblin Queen rejoices, having successfully extorted %@." . "La Reina Goblin se regocija, habiendo extorsionado %@ con éxito.")
 ("<c:Goblin Queen:40>How disssappointing... Board them." . "<c:Reina Goblin:40>Qué decepción... Abordadlosss.")

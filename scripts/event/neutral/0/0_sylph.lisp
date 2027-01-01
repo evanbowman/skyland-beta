@@ -24,7 +24,7 @@
 (defn on-converge ()
   (setq on-converge nil)
   (await (dialog*
-          (tr "<c:Sylph Engineer:48>Finally! I've been stuck here since my core crystal cracked. <B:0> It's happening everywhere - the old crystals are deteriorating. Something about the changing atmosphere. <B:0> We had goblins sniffing around yesterday, probably smelled the dead power signature. Had to hide in the lower decks until they lost interest. <B:0> Look, I can work. I know systems. Just... need to get somewhere with a functioning workshop.")))
+          (tr "<c:Sylph Engineer:48>Thank you for stopping. My core crystal cracked, and I've been stuck here for six days. <B:0> It's happening to all the old crystals lately. I think it's something in the air... <B:0> Some goblins came by, but I hid below deck until they got bored and left. <B:0> Anyway, I'm a good engineer, and I'm looking for a ride to somewhere with a workshop.")))
 
   (if (dialog-await-binary-q-w/lore (tr "She seems capable, invite her aboard?")
                                     (tr "Welcome aboard!")
@@ -46,7 +46,7 @@
      (adventure-log-add 7 '())
      (chr-del (opponent) 1 14)
      (chr-new (player) x y 'neutral '((race . 4) (icon . 48)))
-     (dialog (tr "<c:Sylph Engineer:48>Hm. Your core... <B:0> It's human make, yes? Crude by our standards, but... <B:0> <d:800> ...it's working. That's more than I can say for mine. <B:0> I'll keep it running well. <B:0> <d:600> It feels good to have systems to maintain again."))
+     (dialog (tr "<c:Sylph Engineer:48>So this is your core? It's human-made, isn't it... <B:0> It's not pretty, but it works, and mine doesn't, so I shouldn't talk. <B:0> Would you mind if I took a look at it? I've spent all week with one that I can't fix."))
      (defn on-dialog-closed ()
        (setq on-dialog-closed nil)
        (dialog (tr "The engineer joined your crew!"))

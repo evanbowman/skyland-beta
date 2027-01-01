@@ -50,7 +50,7 @@
 
 (defn on-converge ()
   (setq on-converge nil)
-  (if (dialog-await-binary-q-w/lore (tr "Upon closer inspection, you find that the castle may contain valuable cargo, but it's overgrown with mycelium. You can explore, although there's some risk of cross-contamination. Board anyway?")
+  (if (dialog-await-binary-q-w/lore (tr "Upon closer inspection, you find that the castle may contain valuable cargo, but it's overgrown with mycelium. You can explore, although you'll probably bring some of it home with you. Board anyway?")
                                     (tr "Let's explore!")
                                     (tr "No way!")
                                     (tr '(("What's mycelium?" .

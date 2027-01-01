@@ -5,4 +5,4 @@
 (tr-bind-current)
 
 (lambda (isle x y)
-  (dialog (tr "The mycelium spreads across the surface in a slow, thickening pelt of brown filaments, growing by fractions of a millimeter even now. Thin currents draw inward wherever it touches power, dissipating into the mass. <B:0> Useful as armor when contained — though some captains still prefer to burn infested islands rather than risk it.")))
+  (dialog (tr "Mycelium creeps over everything it can reach, and drinks up your power... <B:0> Some captains use it as armor, if they can keep it under control. Personally, I'd burn the island!")))

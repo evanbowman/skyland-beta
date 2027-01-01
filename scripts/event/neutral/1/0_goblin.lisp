@@ -6,7 +6,7 @@
 
 
 (dialog
- (tr "A large stone temple emerges from the clouds... <B:0> Through its byzantine arches, you see a flurry of motion; thickly-robed goblins, training for combat..."))
+ (tr "A large stone temple emerges from the clouds... <B:0> Through the arches, you see goblins in thick robes, training for combat."))
 
 
 (opponent-init 5 'neutral)
@@ -78,7 +78,7 @@
           (dialog
            (cond
              ((not lost)
-              (tr "<c:Goblin Monk:41>We are the Ashwalker Order. While other goblins chase mere plunder, we seek the ancient strength that let our ancestors survive the surface world. <B:0> Our training could serve your crew well... for the right price."))
+              (tr "<c:Goblin Monk:41>We are the Ashwalker Order. Other goblins go raiding, but we stay here and train, like our ancestors did on the surface. <B:0> One of our disciples could join your crew, for a price."))
              (true
               (tr "<c:Goblin Monk:41>Hisss... one of our order ssserved on your castle, yes, we remember you. <B:0> For a small price, we could place another disciple with your crew... <B:0>Try to take better care of thisss one...")))))
 
@@ -95,7 +95,7 @@
         (dialog (tr "You cannot afford to pay. The monks become impatient, and cut the transmission."))
         (exit))
       (find-crew-slot-cb
-       (tr "<c:Goblin Monk:41>This is inconvenient, but I suppose we can help you out...")
+       (tr "<c:Goblin Monk:41>Your castle is full? Wait, we will help you make some space...")
        'ladder
        (tr "Place block (1x2):")
        (lambda (x y _)
@@ -120,6 +120,6 @@
 
 (setq on-dialog-declined
       (lambda ()
-        (dialog (tr "The monks became angry, and cut the transmission."))
+        (dialog (tr "<c:Goblin Monk:41>Then why did you ssstop here? You have wasssted our time!"))
         (adventure-log-add 66 '())
         (exit)))

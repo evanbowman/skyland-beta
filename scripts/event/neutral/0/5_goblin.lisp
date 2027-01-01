@@ -41,7 +41,7 @@
 (defn on-converge ()
   (setq on-converge nil)
   (dialog
-   (tr "<c:Goblin Raider:39>Finally, sssomeone answered! <B:0> My raid crew left me behind when the town's defenssses were stronger than expected. <B:0> Got knocked out by some debris when their ion cannon hit us... By the time I came to, everyone wasss gone. _bitter_laugh_ Guesss they figured I was dead weight. <B:0> Would you have room for a more... reliable crew member?"))
+   (tr "<c:Goblin Raider:39>Finally, sssomeone answered! <B:0> We were raiding thisss town, but it turnsss out they had an ion cannon... <B:0> Sssome debris knocked me out, and when I woke up, my whole crew had gone home without me! They took my share of the loot, too! <B:0> Anyway, got room for one more?"))
 
   (setq on-dialog-closed
         (lambda ()

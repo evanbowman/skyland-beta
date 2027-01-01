@@ -1,5 +1,5 @@
 '(("A nearby island seems to be transmitting an unusual distress signal..." . "Una isla cercana parece estar transmitiendo una señal de socorro inusual...")
-("Upon closer inspection, you find that the castle may contain valuable cargo, but it's overgrown with mycelium. You can explore, although there's some risk of cross-contamination. Board anyway?" . "Al inspeccionarla de cerca, descubres que el castillo podría contener carga valiosa, pero está cubierto de micelio. Puedes explorar, aunque hay riesgo de contaminación cruzada. ¿Abordar de todos modos?")
+("Upon closer inspection, you find that the castle may contain valuable cargo, but it's overgrown with mycelium. You can explore, although you'll probably bring some of it home with you. Board anyway?" . "Al inspeccionarlo de cerca, descubres que el castillo podría contener carga valiosa, pero está cubierto de micelio. Puedes explorar, aunque probablemente te lleves un poco a casa. ¿Abordar de todos modos?")
 ("Let's explore!" . "¡Exploremos!")
 ("No way!" . "¡Ni hablar!")
 ("What's mycelium?" . "¿Qué es el micelio?")

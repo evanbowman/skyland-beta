@@ -6,7 +6,7 @@
 
 
 (dialog
- (tr "High above the storm clouds, you notice a solitary watchtower drifting silently through the upper atmosphere... <B:0> A figure in bronze armor stands motionless at its peak, observing the chaos below with detached interest. <B:0> As you approach, they signal your fortress with precise, measured light pulses..."))
+ (tr "High above the storm, you pass a solitary watchtower... <B:0> An armored sentry stands on top, holding a spear. You can't see a face behind the helmet. <B:0> They don't wave. After a while, they signal you with a light..."))
 
 
 (opponent-init 4 'neutral)
@@ -29,15 +29,15 @@
     (dialog
      (cond
        ((not lost)
-        (tr "<c:Sylph Sentry:47>The patterns below grow more chaotic with each passing cycle. <B:0> My observations are complete. The archive has been updated. <B:0> My current assignment concludes with the approach of the storm front. <B:0> Your vessel appears... adequate for continued surveillance duties. <B:0>"))
+        (tr "<c:Sylph Sentry:47>I was posted here to watch the storm. I have watched it. <B:0> Now it is coming this way, and my post is finished. Your castle will do for the next one. <B:0>"))
        ((equal (lookup 'cause (car lost)) 'left-behind)
         (tr "<c:Sylph Sentry:47>Your vessel is in our records. A sentry was assigned to it. <B:0> You departed. The sentry did not. <B:0> The sentry has continued to file reports. They are mostly about you. <B:0> I have read them, and I am willing to proceed. <B:0>"))
        (true
         (tr "<c:Sylph Sentry:47>Your vessel is in our records. A sentry was assigned to it. <B:0> The final report ends mid-sentence. <B:0> The observations were of high quality. It would be... inefficient, to leave them incomplete. <B:0>")))
-     (tr "I am trained in combat protocols and defensive systems analysis. <B:0> ")
+     (tr "I can fight, and I know how to hold a wall. <B:0> ")
      (case (faction)
        ('sylph "<B:0>")
-       (else (tr "My people value knowledge above all else. Your journey may provide... useful data. <B:0>")))
+       (else (tr "My people will want to know where you go. I will write it down. <B:0>")))
      (tr " Do you require additional crew?")))
 
   (dialog-setup-binary-q
@@ -80,7 +80,7 @@
   (dialog (tr "<c:Sylph Sentry:47>Understood. Safe travels."))
   (defn on-dialog-closed ()
     (let ((gender (sample (tr '(("her" "she") ("his" "he"))))))
-      (dialog (format (tr "The figure returns to % vigil, bronze helmet gleaming in the cold light as % resumes silent vigil over the storms below...")
+      (dialog (format (tr "The sentry goes back to % post. You wonder how long % has been up there...")
                       (get gender 0)
                       (get gender 1))))
     (setq on-dialog-closed exit))

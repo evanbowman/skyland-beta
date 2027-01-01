@@ -5,7 +5,7 @@
 (tr-bind-current)
 
 
-(dialog (tr "A Sylph supply depot appears through the clouds, its crystalline sensors tracking your approach. <B:0> Your radio crackles with a precise, emotionless transmission..."))
+(dialog (tr "A Sylph supply depot appears through the clouds. It's already scanning your castle... <B:0> Someone starts talking over the radio, without saying hello!"))
 
 (opponent-init 5 'neutral)
 

@@ -5,7 +5,7 @@
 (tr-bind-current)
 
 (dialog (tr "You reach the location marked by the child. <B:0> ")
-        (tr "A goblin stronghold materializes ahead - a patchwork fortress of stolen materials and makeshift defenses. Despite its rough appearance, the settlement is clearly well-defended and bustling with activity..."))
+        (tr "A goblin stronghold appears up ahead, built entirely out of stolen parts. The walls look solid, and it's very well guarded."))
 
 
 (opponent-init 9 'neutral)
@@ -96,7 +96,7 @@
                 (chrs (player)))
            (adventure-log-add 55 nil))
          (tr "<c:Goblin Chieftain:42>#studies you carefully# ...I don't undersstand your reasonsss, Sssylph. But my ssson is alive. That'sss what matters.")
-         (tr "<c:Goblin Chieftain:42>Here. #gestures to raiders who bring forward supplies# Payment. We pay our debtsss, even to Sssylph. <B:0> But don't expect thisss to change anything between our people. One act doesn't erase centuriesss.")
+         (tr "<c:Goblin Chieftain:42>#waves over some raiders, carrying supplies# Take thisss. We pay what we owe, even to Sssylph. <B:0> But don't go telling anyone! If I sssee your cassstle again, I'm ssstill going to shoot at it!")
          (lambda ()
            (coins-add 2000))
          (tr "The goblins have also gifted you a salvaged power supply! Where do you want to place it?")

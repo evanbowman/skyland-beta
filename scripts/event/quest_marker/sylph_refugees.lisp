@@ -51,6 +51,6 @@
 
   (if (equal 0 (length (chrs (opponent))))
       (dialog (tr "The Sylph facilities staff boarded your vessel, bringing with them carefully packed equipment cases."))
-    (if (< 3 (length (chrs (opponent))))
+    (if (> 3 (length (chrs (opponent))))
         (dialog (tr "Some of the staff came aboard. The others will wait for another vessel."))
       (dialog (tr "The staff are ready to board, but you don't have room for them.")))))

@@ -22,7 +22,7 @@
 (defn on-converge ()
   (setq on-converge nil)
   (dialog
-   (tr "<c:Ashwalker Elder:42>The ssstorm brings change... Our seers have had visionsss of an ancient weapon, buried in the ruinsss of our ancestorsss. <B:0> A relic from before the Great Change that made usss what we are... <B:0> It must not remain below when the ssstorm arrives. <B:0> Will you help retrieve it?"))
+   (tr "<c:Ashwalker Elder:42>The ssstorm isss getting closer, and our ssseers keep having the sssame dream... <B:0> There'sss a weapon buried in the ruinsss below. Our ancestorsss built it, back when they were ssstill human. <B:0> We would not like the ssstorm to reach it firssst. Will you go and get it for usss?"))
 
    (dialog-setup-binary-q (tr "Okay...") (tr "Sssorry, but no."))
 

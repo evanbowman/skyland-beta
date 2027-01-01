@@ -22,12 +22,12 @@
 
 (defn on-converge ()
   (setq on-converge nil)
-  (await (dialog* (tr "<c:Sylph Artisan:46>They're calling everyone to military service. Everyone! <B:0> I'm a crystal sculptor. I know nothing of weapons. But the Conclave says 'all resources must be optimized for defense.' <B:0> They're converting our workshops into armories. Our archives into barracks. <B:0> I... I couldn't do it. I left.")))
+  (await (dialog* (tr "<c:Sylph Artisan:46>They're calling up everyone for the military, even me. I'm a sculptor! <B:0> They've turned our workshops into armories, and the soldiers are sleeping in the archives... <B:0> I don't know anything about weapons, so I left.")))
 
   (if (dialog-await-binary-q-w/lore (tr "He seems harmless, invite him aboard?")
                                     (tr "Join up with us!")
                                     (tr "Best of luck…")
-                                    (tr '(("Why leave now?" . "<c:Sylph Artisan:46>Three days ago, they ordered me to disassemble the Hall of Echoes, a resonance chamber that took my mentor forty years to tune. <B:0> 'Salvage the crystals for weapon cores,' they said. <B:0> I asked if we were at least recording the acoustic patterns, preserving the knowledge. <B:0> The overseer told me: 'We can rebuild archives after we survive. We cannot rebuild if we are dead.' <B:0> But what survives if we destroy everything that made us worth saving?"))))
+                                    (tr '(("Why leave now?" . "<c:Sylph Artisan:46>Three days ago, they told me to take apart the Hall of Echoes, and use the crystals for weapon cores. My mentor spent forty years tuning that room. <B:0> I asked if anyone was going to record what it sounded like first. The overseer said that we can worry about archives after we survive. <B:0> I told him I was going to get my tools, and I never went back."))))
       (on-dialog-accepted)
       (on-dialog-declined)))
 
