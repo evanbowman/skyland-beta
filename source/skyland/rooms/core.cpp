@@ -102,21 +102,33 @@ void Core::render_exterior(App* app, TileId buffer[16][16])
 
 Power BackupCore::power_usage() const
 {
-    auto base_power = Core::power_usage();
-
     if (health() == 0) {
         return 0;
     }
 
+    int supply = 0;
+    int drain = 0;
+
     for (auto& room : parent()->rooms()) {
-        if ((*room->metaclass())->category() == Room::Category::power) {
-            if (room.get() not_eq this) {
-                // Another power-generating structure exists.
-                return 0;
-            }
+        if (room->metaclass() == metaclass()) {
+            // Skip ourself. Also skip any other backup core, as two of them
+            // asking for each other's power usage would recurse forever.
+            continue;
+        }
+        const auto power = room->power_usage();
+        if (power < 0) {
+            supply -= power;
+        } else {
+            drain += power;
         }
     }
-    return base_power;
+
+    if (supply > 0 and supply >= drain) {
+        // The rest of the island doesn't need our help.
+        return 0;
+    }
+
+    return Core::power_usage();
 }
 
 

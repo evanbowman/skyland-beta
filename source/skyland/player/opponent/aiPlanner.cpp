@@ -187,11 +187,10 @@ static bool has_prerequisites(Context& c, RoomMeta& mt)
 
 
 
-static bool restores_power(Context& c, RoomMeta& mt)
+static bool restores_power(RoomMeta& mt)
 {
-    // A backup core makes no power while any other power room stands.
-    static const auto backup = metaclass_index("backup-core");
-    return mt->consumes_power() < 0 and &mt not_eq load_metaclass(backup);
+    // Includes the backup core, which switches on during a power shortfall.
+    return mt->consumes_power() < 0;
 }
 
 
@@ -1465,7 +1464,7 @@ static bool worth_trying(PlannerState& s, Context& c, RoomMeta& mt, int t)
 {
     auto check = [&] {
         return worth_building(c, mt) and
-               (not s.power_needed_ or restores_power(c, mt));
+               (not s.power_needed_ or restores_power(mt));
     };
     if (t >= 128) {
         return check();
@@ -1573,7 +1572,7 @@ NEXT:
             auto& e = s.blueprint_[b];
             auto& mt = *load_metaclass(e.metaclass_);
             work -= site_work;
-            if ((not s.power_needed_ or restores_power(c, mt)) and
+            if ((not s.power_needed_ or restores_power(mt)) and
                 has_prerequisites(c, mt) and
                 site_ok(c, mt, e.x_, e.y_, false)) {
                 spend(consider_build(
