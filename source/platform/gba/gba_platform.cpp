@@ -6836,6 +6836,13 @@ struct RemoteConsoleState
     // replaying the last byte received (e.g. a Tab, in an endless loop).
     bool tx_draining_ = false;
 
+    // Isr only: how far we are through an incoming escape sequence.
+    enum class RxEscape : u8 {
+        none,
+        start,    // Received ESC
+        sequence, // Received ESC [ or ESC O
+    } rx_escape_ = RxEscape::none;
+
     // Main thread only: the prompt passed to the last printline().
     StringBuffer<16> prompt_;
 };
@@ -6930,6 +6937,36 @@ static void uart_serial_isr()
     //
     // const bool is_rcv = !(REG_SIOCNT & 0x0020);
     // if (is_rcv) {
+
+    // Arrow keys and friends arrive as escape sequences, e.g. ESC [ A. Not
+    // supported yet, so drop them rather than letting them into the line. Don't
+    // echo them either: the terminal would move its cursor, and we'd be sending
+    // while the rest of the sequence comes in.
+    using RxEscape = RemoteConsoleState::RxEscape;
+    if (data == 0x1b) {
+        state.rx_escape_ = RxEscape::start;
+        return;
+    }
+    if (state.rx_escape_ not_eq RxEscape::none) {
+        if (data == '\0') {
+            return;
+        }
+        if (data < 0x20 or data == 0x7f) {
+            // Not part of a sequence. Either someone pressed the Esc key by
+            // itself, or we missed a byte. Give up on the sequence and handle
+            // the character as usual, so that Enter and backspace still work.
+            state.rx_escape_ = RxEscape::none;
+        } else {
+            if (state.rx_escape_ == RxEscape::start) {
+                state.rx_escape_ = (data == '[' or data == 'O')
+                                       ? RxEscape::sequence
+                                       : RxEscape::none;
+            } else if (data >= 0x40 and data <= 0x7e) {
+                state.rx_escape_ = RxEscape::none;
+            }
+            return;
+        }
+    }
 
     if (data == '\r') {
         if (state.rx_in_progress_ and not(*state.rx_in_progress_)->empty()) {
