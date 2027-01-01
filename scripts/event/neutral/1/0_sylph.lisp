@@ -23,13 +23,22 @@
 
 
 (defn on-converge ()
-  (dialog
-   (tr "<c:Sylph Sentry:47>The patterns below grow more chaotic with each passing cycle. <B:0> My observations are complete. The archive has been updated. <B:0> My current assignment concludes with the approach of the storm front. <B:0> Your vessel appears... adequate for continued surveillance duties. <B:0>")
-   (tr "I am trained in combat protocols and defensive systems analysis. <B:0> ")
-   (case (faction)
-     ('sylph "<B:0>")
-     (else (tr "My people value knowledge above all else. Your journey may provide... useful data. <B:0>")))
-   (tr " Do you require additional crew?"))
+  ;; Log entry 76 includes the crew id of whoever was hired.
+  (let* ((hired (map (lambda (entry) (get entry 1)) (filter (car-equalto? 76) adventure-log)))
+         (lost (filter (lambda (info) (contains hired (lookup 'id info))) crew-lost)))
+    (dialog
+     (cond
+       ((not lost)
+        (tr "<c:Sylph Sentry:47>The patterns below grow more chaotic with each passing cycle. <B:0> My observations are complete. The archive has been updated. <B:0> My current assignment concludes with the approach of the storm front. <B:0> Your vessel appears... adequate for continued surveillance duties. <B:0>"))
+       ((equal (lookup 'cause (car lost)) 'left-behind)
+        (tr "<c:Sylph Sentry:47>Your vessel is in our records. A sentry was assigned to it. <B:0> You departed. The sentry did not. <B:0> The sentry has continued to file reports. They are mostly about you. <B:0> I have read them, and I am willing to proceed. <B:0>"))
+       (true
+        (tr "<c:Sylph Sentry:47>Your vessel is in our records. A sentry was assigned to it. <B:0> The final report ends mid-sentence. <B:0> The observations were of high quality. It would be... inefficient, to leave them incomplete. <B:0>")))
+     (tr "I am trained in combat protocols and defensive systems analysis. <B:0> ")
+     (case (faction)
+       ('sylph "<B:0>")
+       (else (tr "My people value knowledge above all else. Your journey may provide... useful data. <B:0>")))
+     (tr " Do you require additional crew?")))
 
   (dialog-setup-binary-q
    (format (tr "Recruit? %@") (* 400 (zone)))
@@ -52,9 +61,9 @@
        (tr "Place block (1x2):")
        (lambda (x y _)
          (chr-del (opponent) 0 7)
-         (chr-new (player) x y 'neutral '((race . 4) (icon . 47)))
+         (let ((id (chr-new (player) x y 'neutral '((race . 4) (icon . 47)))))
+           (adventure-log-add 76 (list id)))
          (coins-add (* -400 (zone)))
-         (adventure-log-add 76 '())
          (dialog (tr "<c:Sylph Sentry:47> Acceptable. I am prepared to serve."))
          (defn on-dialog-closed ()
            (setq on-dialog-closed exit)

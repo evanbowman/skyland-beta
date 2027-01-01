@@ -6,7 +6,7 @@
 
 
 (dialog
- (tr "An unusual structure emerges from the clouds... <B:0> A fortress of rough-hewn stone, adorned with crude but intricate carvings. <B:0> Inside, you spot goblin figures moving with unexpected discipline and precision..."))
+ (tr "A large stone temple emerges from the clouds... <B:0> Through its byzantine arches, you see a flurry of motion; thickly-robed goblins, training for combat..."))
 
 
 (opponent-init 5 'neutral)
@@ -72,8 +72,15 @@
 
 (setq on-converge
       (lambda ()
-        (dialog
-         (tr "<c:Goblin Monk:41>We are the Ashwalker Order. While other goblins chase mere plunder, we seek the ancient strength that let our ancestors survive the surface world. <B:0> Our training could serve your crew well... for the right price."))
+        ;; Log entry 66 includes the crew id of whoever was hired.
+        (let* ((hired (map (lambda (entry) (get entry 1)) (filter (car-equalto? 66) adventure-log)))
+               (lost (filter (lambda (info) (contains hired (lookup 'id info))) crew-lost)))
+          (dialog
+           (cond
+             ((not lost)
+              (tr "<c:Goblin Monk:41>We are the Ashwalker Order. While other goblins chase mere plunder, we seek the ancient strength that let our ancestors survive the surface world. <B:0> Our training could serve your crew well... for the right price."))
+             (true
+              (tr "<c:Goblin Monk:41>Hisss... one of our order ssserved on your castle, yes, we remember you. <B:0> For a small price, we could place another disciple with your crew... <B:0>Try to take better care of thisss one...")))))
 
         (dialog-setup-binary-q
          (format (tr "Recruit? %@") (* 400 (zone)))
@@ -93,9 +100,9 @@
        (tr "Place block (1x2):")
        (lambda (x y _)
          (chr-del (opponent) 0 14)
-         (chr-new (player) x y 'neutral '((race . 1) (icon . 41)))
+         (let ((id (chr-new (player) x y 'neutral '((race . 1) (icon . 41)))))
+           (adventure-log-add 66 (list id)))
          (coins-add (* -400 (zone)))
-         (adventure-log-add 66 '())
          (dialog (tr "<c:Warrior Monk:41>I live to serve!"))
          (defn on-dialog-closed ()
            (setq on-dialog-closed nil)

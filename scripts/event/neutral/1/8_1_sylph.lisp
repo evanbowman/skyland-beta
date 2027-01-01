@@ -27,7 +27,7 @@
   (if (dialog-await-binary-q-w/lore (tr "He seems harmless, invite him aboard?")
                                     (tr "Join up with us!")
                                     (tr "Best of luck…")
-                                    (tr '(("Why leave now?" . "<c:Sylph Artisan:46>Three days ago, they ordered me to disassemble the Hall of Echoes, a resonance chamber that took my mentor forty years to tune. <B:0> 'Salvage the crystals for weapon cores,' they said. <B:0> I asked if we were at least recording the acoustic patterns, preserving the knowledge. <B:0> The overseer told me: 'We can rebuild archives after we survive. We cannot rebuild if we are dead.' <B:0> [pause] <B:0> But what survives if we destroy everything that made us worth saving?"))))
+                                    (tr '(("Why leave now?" . "<c:Sylph Artisan:46>Three days ago, they ordered me to disassemble the Hall of Echoes, a resonance chamber that took my mentor forty years to tune. <B:0> 'Salvage the crystals for weapon cores,' they said. <B:0> I asked if we were at least recording the acoustic patterns, preserving the knowledge. <B:0> The overseer told me: 'We can rebuild archives after we survive. We cannot rebuild if we are dead.' <B:0> But what survives if we destroy everything that made us worth saving?"))))
       (on-dialog-accepted)
       (on-dialog-declined)))
 

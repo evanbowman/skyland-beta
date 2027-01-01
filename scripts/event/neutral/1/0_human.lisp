@@ -76,6 +76,12 @@
 
 (defn on-converge ()
   (setq on-converge nil)
+  ;; Log entry 27 includes the crew id of whoever was hired.
+  (let* ((hired (map (lambda (entry) (get entry 2)) (filter (car-equalto? 27) adventure-log)))
+         (lost (filter (lambda (info) (contains hired (lookup 'id info))) crew-lost)))
+    (when lost
+      (dialog-await (tr "<c:Mercenary:17> Oy, we met before, right? What happened to the last mercenary we hired out to you? <B:0> No matter, did he fight well?"))))
+
   (if (dialog-await-y/n (format (tr "One of the mercenaries offers to join you crew, for a cost of %@. Accept offer?")
                                 (* 400 (zone))))
       (on-dialog-accepted)
@@ -92,7 +98,9 @@
           (progn
             (coins-add (* -400 (zone)))
             (setq dest (sample dest))
-            (chr-new (player) (car dest) (cdr dest) 'neutral '((race . 0) (icon . 17)))
+            (let ((id (chr-new (player) (car dest) (cdr dest) 'neutral '((race . 0) (icon . 17)))))
+              (adventure-log-add 27 (list (* 400 (zone))
+                                          id)))
             (chr-del (opponent) 0 14)
             (await (dialog* (tr "<c:Mercenary:17> Ahoy! Ready to knock some heads!?")))
             (sound "click_digital_1")
@@ -102,8 +110,7 @@
                               ;; non-gba targets.
                               "")
                           (tr "The mercenary joined your crew!"))
-            (exit)
-            (adventure-log-add 27 (list (* 400 (zone)))))
+            (exit))
         (progn
           (await (dialog* (tr "Sadly, there's no room...")))
           (exit))))))
