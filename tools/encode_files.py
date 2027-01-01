@@ -95,6 +95,9 @@ def build_lisp_symtab(codestring):
     newstr = newstr.replace("'", ' ')
     newstr = newstr.replace(',', ' ')
     newstr = newstr.replace('@', ' ')
+    # Windows checkouts may have crlf line endings. Without this, symbols at the
+    # end of a line would be stored in the symbol table with a trailing \r.
+    newstr = newstr.replace("\r", ' ')
     newstr = newstr.replace("\n", ' ')
     parsed = newstr.split(' ')
     for string in parsed:
