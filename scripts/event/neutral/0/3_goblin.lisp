@@ -4,7 +4,7 @@
 
 (tr-bind-current)
 
-(dialog (tr "Some goblin scavengers are heading home from a raid, and they don't seem at all embarrassed about it... <B:0> Their leader waves you down with a big grin. Looks like they've got something to sell!"))
+(dialog (tr "Your sensors detect some goblin scavengers returning from a raid. <B:0> Their leader excitedly waves you down, eager to trade their mysterious finds..."))
 
 (opponent-init 5 'neutral)
 

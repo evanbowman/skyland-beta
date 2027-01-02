@@ -1,4 +1,4 @@
-'(("Some goblin scavengers are heading home from a raid, and they don't seem at all embarrassed about it... <B:0> Their leader waves you down with a big grin. Looks like they've got something to sell!" . "Unos carroñeros goblin vuelven a casa tras una incursión, y no parecen nada avergonzados... <B:0> Su líder te hace señas con una gran sonrisa. ¡Parece que tienen algo que vender!")
+'(("Your sensors detect some goblin scavengers returning from a raid. <B:0> Their leader excitedly waves you down, eager to trade their mysterious finds..." . "Tus sensores detectan a unos carroñeros goblin que regresan de una incursión. <B:0> Su líder te hace señas emocionado, ansioso por comerciar con sus misteriosos hallazgos...")
 ("Place first " . "Colocar primer ")
 ("Place second " . "Colocar segundo ")
 ("<c:Scavenger:35>Yesss! Sssmart choice! Don't mind the burn marksss, they add character!" . "<c:Carroñero:35>¡Sssí! ¡Decisssión inteligente! ¡No te fijesss en las marcas de quemadura, le dan carácter!")
